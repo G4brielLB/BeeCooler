@@ -18,7 +18,7 @@ static const float BCML_TAUS_MIN[BCML_N_TAUS] = {30.0f, 60.0f, 120.0f, 240.0f};
 #define BCML_MIN_ON_MIN 20.0f
 #define BCML_MIN_OFF_MIN 20.0f
 #define BCML_DAY_H0 7.0f
-#define BCML_DAY_H1 19.0f
+#define BCML_DAY_H1 18.0f
 
 /* FC: mlp 10-16-8-1, ReLU entre camadas, saída linear.
    Entradas (padronizadas com FC_MU/FC_SD): t_in, d_tin_10, d_tin_30, rh_in, t_out, d_tout_30, ema_out_60, ema_out_240, h_sin, h_cos */

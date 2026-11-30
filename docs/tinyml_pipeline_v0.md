@@ -165,7 +165,7 @@ O pipeline foi feito para ser realimentado: novos dias em `coleta_dados/` → `r
 | ML-2 | Rótulos sem atuação real; duração da dose não calibrada | 🔴 ensaio da bomba (Fase 2) |
 | ML-3 | ~4,5 dias de tempo estável: métricas otimistas para outros climas | 🔴 mais coleta |
 | ML-4 | Sensor virtual × nebulização: o modelo não viu T_ext e RH_ext sob nebulização. O SHT30 externo pode molhar ou condensar (a falha de 27/11 parece com isso) | 🔴 conferir no ensaio; definir a posição do sensor em relação ao bico |
-| ML-5 | Janela diurna de D34 (07–18h) corta a atuação com T_in ainda ~35,5 °C | 🟡 rever D34 para o modo calor |
+| ML-5 | Janela diurna de D34 (07–18h) corta a atuação com T_in ainda ~35,5 °C | ✅ mantida 07–18h (equipe, 30/11): depois das 18h a T_in já cai |
 | ML-6 | Vibração sem sinal da colônia nos resumos | 🔴 analisar `raw.bin` (P6) |
 | ML-7 | Falha do SHT30 externo sem `kShtOutFail`; leituras do SHT30 não independentes | 🔴 firmware |
 | ML-8 | A escolha da MLP usou uma varredura de hiperparâmetros na mesma validação: leve otimismo | 🟡 validação aninhada quando houver mais dias |
@@ -208,28 +208,44 @@ O pipeline exclui do treino as nebulizações e os 60 min seguintes. O efeito é
 - a **previsão feita no início da nebulização** pelo modelo sem nebulização (validação deixando o dia de fora);
 - a **variação da T_in no mesmo horário dos dias sem nebulização** (dias análogos).
 
-Figura `../analysis/ml/out/figs/08_nebulizacoes.png`; tabela `../analysis/ml/out/nebulizacoes_efeito.csv`.
+Figura `../analysis/ml/out/figs/08_nebulizacoes.png` (com a faixa dos dias sem nebulização); tabela `../analysis/ml/out/nebulizacoes_efeito.csv`.
+
+**Contra a previsão e os dias análogos:**
 
 | Nebulização | T_in no início | Medida − prevista, +30 min | Medida − prevista, +60 min | ΔT_in em 60 min: medida × dias análogos |
 |---|---|---|---|---|
 | 28/11 18:00–18:30 (30 min, T_in caindo) | 35,6 °C | −0,18 °C (1,1 σ) | −0,54 °C (2,1 σ) | −1,05 × −0,73 ± 0,17 °C |
-| 29/11 10:50–11:10 (20 min, subindo 0,5 °C/10 min) | 34,8 °C | −0,36 °C (2,2 σ) | **−1,90 °C** (7,5 σ) | +0,85 × +1,96 ± 0,13 °C |
+| 29/11 10:50–11:10 (20 min, subindo 0,52 °C/10 min) | 34,8 °C | −0,36 °C (2,2 σ) | **−1,90 °C** (7,5 σ) | +0,85 × +1,96 ± 0,13 °C |
 | 30/11 10:30–10:40 (10 min, subindo) | 33,4 °C | −0,19 °C (1,2 σ) | (dados acabam às 11:00) | 30 min: +0,84 × +1,44 ± 0,09 °C |
 
 σ = RMSE da previsão fora da amostra no mesmo horizonte.
 
+**Freio e estabilidade.** Este é o efeito que a equipe percebeu em campo: a nebulização **segura a subida e deixa a T_in estável**, mais do que abaixa a temperatura. A inclinação é o ajuste linear da T_in, em °C por 10 min. Os dias análogos são os mesmos horários nos dias sem nebulização, só com janelas completas (mínimo–máximo entre eles).
+
+| | 29/11 (20 min, às 10:50) | Dias análogos (n = 4) |
+|---|---|---|
+| Inclinação nos 30 min **antes** | **+0,52** | +0,48 a +0,57 |
+| Inclinação na hora **depois** (11:10–12:10) | **+0,02** | +0,16 a +0,25 |
+| Faixa da T_in na hora depois | **0,29 °C** | 0,97 a 1,43 °C |
+| Desvio da T_in nas 2 h depois | **0,19 °C** | 0,32 a 0,45 °C |
+| T_in média nas 2 h depois | **35,7 °C** | 37,4 a 37,9 °C |
+
+- Em 29/11 a T_in subia **no mesmo ritmo dos outros dias** até o início da nebulização (o dia começou ~1 °C mais fresco, mas a inclinação era a mesma). Logo depois ela **parou de subir** e ficou numa faixa de 0,3 °C por uma hora, cerca de 1,9 °C abaixo do nível dos outros dias. Os outros dias também estabilizam depois do meio-dia, mas em 37–38 °C e só depois de subir mais ~1 °C (figura 08: curva pontilhada).
+- 30/11 (10 min, às 10:30): na janela de 20 min que existe depois do fim, a inclinação caiu para +0,22, contra +0,42 a +0,49 nos dias análogos no mesmo intervalo. Mas antes ela já era menor (+0,35 contra +0,46 a +0,64), e os dados acabam às 11:00: sinal fraco.
+- 28/11 (18:00, T_in já caindo): nenhuma diferença em relação aos dias análogos. Era esperado, porque à tarde a T_in já desce sozinha.
+
 **Leitura:**
-- Nas três nebulizações, a T_in ficou **abaixo do previsto e abaixo dos dias análogos**. A direção é consistente com um efeito de resfriamento.
-- Em 29/11 a T_in parou de subir logo depois da nebulização e ficou em ~35,5–36 °C pelo resto da manhã, enquanto o modelo previa 37,5 °C em +60 min.
-- **Mas o dia todo foi mais fresco** (§9.2). O sensor virtual, que estima a T_in a partir da T_ext do momento, ficou **abaixo** da T_in medida durante e depois da nebulização (+0,5 a +0,9 °C). Ou seja, o ambiente externo esfriou junto, e parte da diferença de −1,9 °C é tempo, não nebulização.
+- O melhor indicador do efeito é a **inclinação da T_in e a faixa em que ela fica**, não a queda de temperatura. Em 29/11, com 20 min de nebulização no meio da subida, a T_in estabilizou ~1 h antes e ~1,9 °C abaixo do que nos dias sem nebulização.
+- O 29/11 foi mais fresco que os anteriores, mas **a T_ext mais baixa não é só tempo**. A nebulização é externa e encharca o microclima ao redor da caixa, então também segura a T_ext. Pela tendência diária, o pico externo ficaria perto de 41 °C, não de 43 °C (observação da equipe). Como a nebulização age justamente pela T_ext, os dados não permitem separar quanto da T_ext mais baixa foi tempo e quanto foi nebulização. O fato de a T_in subir no mesmo ritmo dos outros dias até as 10:50 favorece a nebulização.
 - O sensor externo registra a nebulização: T_ext −1,4 °C e RH_ext +0,7 a +4,2 pontos durante as nebulizações de 28 e 29/11.
 
-**Conclusão:** há um sinal **indicativo** de resfriamento, de ~0,2–0,4 °C em 30 min (1–2 σ), mas três eventos curtos e sem controle não provam o efeito.
+**Conclusão:** há um efeito **consistente com o observado em campo** — freio na subida e estabilidade da T_in —, claro em 29/11 e fraco em 30/11. Com um único evento longo no horário de subida, ainda é indicativo (🟡).
 
 **Protocolo sugerido para os próximos dias:**
-- Nebulizar sempre quando o alerta disparar, por um tempo fixo (por exemplo, 20 min), e anotar início e fim.
+- Nebulizar quando o alerta disparar, por um tempo fixo (20 min deu resultado em 29/11), e anotar início e fim.
 - Alternar dias com e sem nebulização em condições de tempo parecidas.
 - Se possível, manter uma segunda caixa sem nebulização como controle.
+- O pipeline já calcula as métricas de freio e estabilidade para cada nebulização nova anotada em `config.EVENTS`.
 
 ### 9.4 Modelos com os dados novos
 
@@ -244,9 +260,9 @@ Figura `../analysis/ml/out/figs/08_nebulizacoes.png`; tabela `../analysis/ml/out
   - Alertas sem episódio correspondente na regra: 29/11 (a T_in chegou a 35,98 °C, a um centésimo do limiar, e a equipe nebulizou), 23/11 às 09:40 (dura 20 min, falso) e 30/11 às 10:20 (não pode ser julgado, porque os dados acabam às 11:00).
   - O de +30 min dispara 30 min antes e com menos alertas extras.
   - `config.HORIZON_MIN` troca entre os dois.
-- **Os alertas coincidem com a decisão da equipe:** o +30 min dispara em 29/11 às 10:50, exatamente quando a nebulização foi feita; o +60 min dispara em 30/11 às 10:20, 10 min antes da nebulização manual.
+- **Os alertas coincidem com a decisão da equipe:** o +30 min dispara em 29/11 às 10:50, exatamente quando a nebulização foi feita; o +60 min dispara em 29/11 às 10:10 (40 min antes) e em 30/11 às 10:20 (10 min antes da nebulização manual).
 - **Sensor virtual (linear):** MAE de 0,24 °C deixando um dia de fora, mas **0,37 °C no teste temporal**, com erro maior nos dias novos (28/11: 0,71; 30/11: 0,46). É coerente com uma possível mudança de posição do sensor externo (§9.2).
-- **Janela do TinyML ampliada para 07–19h** (🟡; D34 previa 07–18h). Na v0 todos os episódios eram cortados às 17:50 com a T_in ainda ~35,5 °C, e a equipe nebulizou às 18:00.
+- **Janela do TinyML mantida em 07–18h** (D34). A janela 07–19h foi testada, mas depois das 18h a T_in já está caindo, e a nebulização de 28/11 às 18:00 foi só teste.
 
 ### 9.5 Firmware e painel
 
@@ -263,5 +279,5 @@ Figura `../analysis/ml/out/figs/08_nebulizacoes.png`; tabela `../analysis/ml/out
 |---|---|---|
 | ML-11 | `seq` repetido entre bancada e campo apaga registros na nuvem | 🔴 nuvem |
 | ML-12 | Posição do sensor externo depois de 27/11 | 🔴 confirmar com a equipe; re-treinar o sensor virtual se mudou |
-| ML-13 | Efeito da nebulização só indicativo (3 eventos, sem controle) | 🔴 protocolo da §9.3 |
+| ML-13 | Efeito da nebulização (freio e estabilidade) claro só em 29/11; os outros eventos são curtos ou estão fora da subida | 🔴 protocolo da §9.3 |
 | ML-14 | Alerta no painel sem teste no navegador | 🔴 testar com `?mock` forçando o bit 14 e republicar |

@@ -6,7 +6,10 @@ Para cada nebulização anotada em config.EVENTS:
     indica interior mais frio do que a dinâmica natural previa;
   - dias análogos: variação da T_in no mesmo horário (início → +h) nos dias sem
     nebulização, como segunda referência;
-  - o que o sensor externo viu durante a nebulização (T_ext e RH_ext).
+  - o que o sensor externo viu durante a nebulização (T_ext e RH_ext);
+  - freio e estabilidade (o efeito que a equipe percebeu em campo): inclinação da
+    T_in nos 30 min antes do início e na hora seguinte ao fim, e faixa/desvio da T_in
+    nas 2 h seguintes, contra os mesmos horários nos dias sem nebulização.
 São poucos eventos, curtos e sem controle: o resultado é indicativo (🟡), não prova.
 """
 from __future__ import annotations
@@ -18,6 +21,45 @@ import pandas as pd
 def _at(X, t):
     r = X[X.t_local == t]
     return r.iloc[0] if len(r) else None
+
+
+def _stats(X, a, b):
+    """Inclinação (°C por 10 min, ajuste linear), média, desvio e faixa da T_in em [a, b]."""
+    w = X[(X.t_local >= a) & (X.t_local <= b)]
+    if len(w) < 3 or w.seg_id.nunique() > 1:
+        return None
+    t = (w.t_local - w.t_local.iloc[0]).dt.total_seconds() / 600
+    return dict(inclinacao=float(np.polyfit(t, w.t_in, 1)[0]), media=float(w.t_in.mean()),
+                desvio=float(w.t_in.std()), faixa=float(w.t_in.max() - w.t_in.min()), n=len(w))
+
+
+def _brake(X, a, b, analog_days):
+    """Freio/estabilidade: 30 min antes do início, 60 min e 120 min depois do fim."""
+    wins = {"antes": (a - pd.Timedelta(minutes=30), a), "depois60": (b, b + pd.Timedelta(minutes=60)),
+            "depois120": (b, b + pd.Timedelta(minutes=120))}
+    row = {}
+    for name, (w0, w1) in wins.items():
+        ev = _stats(X, w0, w1)
+        need = int((w1 - w0).total_seconds() // 600) + 1
+        # janela do evento pode ser parcial (o 30/11 acaba 20 min depois do fim); a dos análogos, não
+        full = ev is not None and ev["n"] >= need
+        ana = []
+        for d in analog_days:
+            off = pd.Timestamp(d) - w0.normalize()
+            st = _stats(X, w0 + off, w1 + off)
+            if st is not None and st["n"] >= need:
+                ana.append(st)
+        row[f"{name}_analogos_n"] = len(ana)
+        for k in ("inclinacao", "desvio", "faixa", "media"):
+            if name == "antes" and k in ("desvio", "faixa", "media"):
+                continue
+            row[f"{name}_{k}"] = ev[k] if ev else np.nan
+            row[f"{name}_{k}_analogos"] = float(np.mean([x[k] for x in ana])) if ana else np.nan
+            row[f"{name}_{k}_analogos_min_max"] = (f"{min(x[k] for x in ana):.2f}..{max(x[k] for x in ana):.2f}"
+                                                   if ana else "")
+        row[f"{name}_n"] = ev["n"] if ev else 0
+        row[f"{name}_completa"] = bool(full)
+    return row
 
 
 def analyze(X: pd.DataFrame, preds: dict, events: list, model: str, resid_sd: dict) -> pd.DataFrame:
@@ -57,5 +99,6 @@ def analyze(X: pd.DataFrame, preds: dict, events: list, model: str, resid_sd: di
             row[f"analogos_{h}min_dT_sd"] = float(np.std(deltas, ddof=1)) if len(deltas) > 1 else np.nan
             row[f"analogos_{h}min_n"] = len(deltas)
             row[f"medido_{h}min_dT"] = o - r0.t_in
+        row.update(_brake(X, a, b, sorted(set(X.day) - neb_days)))
         out.append(row)
     return pd.DataFrame(out)

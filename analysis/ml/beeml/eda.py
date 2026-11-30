@@ -117,6 +117,18 @@ def fig_events(X, preds_h, events, model, path):
         a, b = pd.Timestamp(e["start"]), pd.Timestamp(e["end"])
         w = X[(X.t_local >= a - pd.Timedelta(minutes=90)) & (X.t_local <= a + pd.Timedelta(minutes=120))]
         ax.axvspan(a, b, color=C_MDL, alpha=0.18, lw=0, label="nebulização")
+        # mesmos horários nos dias sem nebulização (média ± faixa)
+        neb_days = {pd.Timestamp(x["start"]).strftime("%Y-%m-%d") for x in nebs}
+        curves = []
+        for d in sorted(set(X.day) - neb_days):
+            off = pd.Timestamp(d) - a.normalize()
+            g = X[(X.t_local >= w.t_local.min() + off) & (X.t_local <= w.t_local.max() + off)]
+            if len(g) == len(w) and g.seg_id.nunique() == 1:
+                curves.append(g.t_in.to_numpy())
+        if curves:
+            c = np.vstack(curves)
+            ax.fill_between(w.t_local, c.min(0), c.max(0), color=C_MUTED, alpha=0.15, lw=0)
+            ax.plot(w.t_local, c.mean(0), color=C_MUTED, lw=1.2, ls=":", label=f"dias sem nebulização (n={len(curves)})")
         ax.plot(w.t_local, w.t_in, color=C_IN, lw=1.6, label="T_in medida")
         for (h, D), mk in zip(sorted(preds_h.items()), ["o", "s", "D"]):
             p = D[D.t_local == a]

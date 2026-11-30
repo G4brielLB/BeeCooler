@@ -73,9 +73,9 @@ LABEL = dict(
     min_on_min=20,         # tempo mínimo ligado
     min_off_min=20,        # tempo mínimo desligado
     t_alarm=40.0,          # alarme (aproxima-se de CTmax de outros Meliponini, ~43–44 °C)
-    # Janela do TinyML. D34 previa 07–18h, mas na v0 todos os episódios eram cortados às
-    # 17:50 com T_in ainda ~35,5 °C, e a equipe nebulizou às 18:00 em 28/11: 07–19h (🟡).
-    day_window_h=(7, 19),
+    # Janela do TinyML (D34). Testada 07–19h na v1, mas depois das 18h a T_in já está
+    # caindo e a nebulização de 28/11 18:00 foi só teste: mantida 07–18h.
+    day_window_h=(7, 18),
 )
 SENSITIVITY_T_ON = (35.0, 36.0, 37.0)
 
