@@ -1117,9 +1117,10 @@ int16_t* allocateWindowBuffer(size_t samples) {
 // ainda nao existe: por enquanto a decisao so e registrada.
 void pumpCommand(bool on) { (void)on; }
 
-// Um passo do TinyML por registro: atualiza o estado, preve T_in em +30 min
-// (de dia) e decide a nebulizacao. Devolve true se a bomba deve ligar.
-bool runTinyMl(const RecordV1& record, bool rtc_valid, uint32_t seq, RawSink* sink) {
+// Um passo do TinyML por registro: atualiza o estado, preve a T_in (de dia) e
+// decide o alerta de nebulizacao. Devolve true com o alerta ativo; `changed`
+// indica que ele acabou de ligar ou desligar.
+bool runTinyMl(const RecordV1& record, bool rtc_valid, uint32_t seq, RawSink* sink, bool& changed) {
   const uint32_t t0 = micros();
   BeeCoolerML::Result ml;
   BeeCoolerML::step(gMl, record.ts, rtc_valid, record.t_in, record.rh_in, record.t_out,
@@ -1128,12 +1129,14 @@ bool runTinyMl(const RecordV1& record, bool rtc_valid, uint32_t seq, RawSink* si
   pumpCommand(ml.pump);
   char line[176];
   snprintf(line, sizeof(line),
-           "ml seq=%lu motivo=%s bomba=%d t_in=%.2f prev%dmin=%.2f virtual=%.2f h=%.2f us=%lu",
+           "ml seq=%lu motivo=%s alerta=%d%s t_in=%.2f prev%dmin=%.2f virtual=%.2f h=%.2f us=%lu",
            static_cast<unsigned long>(seq), BeeCoolerML::reasonName(ml.reason), ml.pump ? 1 : 0,
+           ml.changed ? (ml.pump ? " (LIGOU)" : " (DESLIGOU)") : "",
            ml.t_in_used, BeeCoolerML::horizonMinutes(), ml.t_pred, ml.t_virtual, ml.hour_local, dt_us);
   Serial.printf("[%s]
 ", line);
   if (sink->available()) sink->logEvent(line);
+  changed = ml.changed;
   return ml.pump;
 }
 #endif
@@ -1362,9 +1365,10 @@ void runCycle() {
   feed();
 
 #if BEE_TINYML
-  // ---- TinyML: a decisao vai no bit kPumpRequest (chega a nuvem no registro
-  // canonico) e no events.log do microSD.
-  if (runTinyMl(record, rtc_valid, seq, sink)) flags |= kPumpRequest;
+  // ---- TinyML: o alerta vai no bit kPumpRequest (chega a nuvem no registro
+  // canonico) e no events.log do microSD. A bomba e ligada a mao pela equipe.
+  bool ml_changed = false;
+  if (runTinyMl(record, rtc_valid, seq, sink, ml_changed)) flags |= kPumpRequest;
 #endif
 
   // ---- Persistir antes de qualquer transmissao (RF-04)
@@ -1395,6 +1399,14 @@ void runCycle() {
       run_session = ++gState.cycles_since_lora >= every;
     }
   }
+#if BEE_TINYML
+  // Alerta ligou ou desligou: sessao imediata, para chegar a API sem esperar a
+  // sessao horaria (o registro deste ciclo, com o bit, ja esta no ring).
+  if (params.radio && ml_changed && !run_session) {
+    run_session = true;
+    Serial.println("[lora] sessao antecipada pelo alerta do TinyML");
+  }
+#endif
   if (run_session) {
     if (gState.radio_recheck) {
       Serial.println("[lora] conferindo o modulo por AT apos sessoes sem ACK");
