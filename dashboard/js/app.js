@@ -24,6 +24,7 @@ const FLAGS=[[0,'SHT30 interno','sem leitura válida'],[1,'SHT30 externo','sem l
  [2,'ADXL345','DEVID inválido ou erro de SPI'],[3,'FIFO do acelerômetro','overrun na janela'],[8,'Janela de vibração','não executada'],
  [7,'Cartão SD','escrita falhou'],[4,'Relógio (DS1302)','sem hora válida']];
 const bit=(fl,b)=>fl!=null&&(fl>>b)&1;
+const ALERT_BIT=14; // kPumpRequest: previsão do TinyML pede nebulização (docs/tinyml_pipeline_v0.md)
 
 const S={nid:null,gid:null,status:null,gw:null,rows:new Map(),from:null,loading:true,busy:false,err:null,okAt:null,maxSeq:undefined,lc:undefined,none:false};
 let D={cols:COLS,rows:[],days:[],start:null,end:null};
@@ -139,7 +140,11 @@ function alerts(){const a=[],n=NOW(),st=S.status||{};
  if(S.gw&&S.gw.time!=null&&n-S.gw.time>C.GW_SILENT_MIN*60)a.push(['wa',`Central ${esc(S.gid)} sem contato: último heartbeat há ${ago(S.gw.time)}. Estado do nó desconhecido.`]);
  else if(S.nid!=null){const lc=st.last_contact!=null?st.last_contact:D.end;
   if(lc!=null&&n-lc>C.NODE_SILENT_MIN*60)a.push(['wa',`Nó ${nodeName(S.nid)} silencioso: último contato há ${ago(lc)}.`]);
-  if(st.power_level>=1)a.push(['wa',`Nó ${nodeName(S.nid)} em modo de energia ${POWER[st.power_level]}.`])}
+  if(st.power_level>=1)a.push(['wa',`Nó ${nodeName(S.nid)} em modo de energia ${POWER[st.power_level]}.`])
+  // Alerta do TinyML (bit 14 das flags, firmware sensor_ml): a equipe liga a bomba a mão.
+  const R=D.rows,L=R.length?R[R.length-1]:null;
+  if(L&&bit(L[FL],ALERT_BIT)){let t0=L[0];for(let i=R.length-1;i>=0&&bit(R[i][FL],ALERT_BIT);i--)t0=R[i][0];
+   a.push(['er',`Alerta de calor (TinyML) no nó ${nodeName(S.nid)}: nebulizar. Ativo desde ${fmt(t0,FF)}; última leitura ${fmt(L[0],FF)}, T interna ${L[1]!=null?L[1].toFixed(1)+' °C':'—'}.`])}}
  return a.map(([c,t])=>`<div class="al ${c}">${t}</div>`).join('')}
 
 function render(){W=win();const A=agg(D.rows,D.cols),fm=t=>fmt(t,FF);
