@@ -1,9 +1,9 @@
 # BeeCooler — Pipeline de TinyML v0 (atuação e sensor virtual)
 
-**Versão:** v0 — 27/11/2026 · **Código:** `../analysis/ml/` (`run_all.py`) · **Dados:** `coleta_dados/coleta1e2/BEE/N01/` (campo, tiúba, quintal, 22–27/11/2026; fora do repositório, caminho em `BEECOOLER_DATA` ou `config.DATA_ROOT`)
+**Versão:** v1 — 30/11/2026 (v0 de 27/11; a seção 9 resume o que mudou) · **Código:** `../analysis/ml/` (`run_all.py`) · **Dados:** `coleta_dados/coleta1e2/BEE/N01/` (microSD, 22–27/11) e `coleta_dados/results-2.csv` (export do DynamoDB, até 30/11 11:00) — campo, tiúba, quintal; fora do repositório, caminho em `BEECOOLER_DATA` ou `config.DATA_ROOT`)
 Convenção: `✅` fechado · `🟡` provisório · `🔴` pendente de medição ou validação.
 
-> **Escopo dos dados.** Todos os números abaixo vêm de **uma colônia de *Melipona fasciculata* (tiúba), um nó (N01), ~4,5 dias úteis, tempo estável e ensolarado**, no quintal da casa de um integrante. Não extrapolar para *Apis mellifera*, para o apiário da Fase 3, nem para dias nublados ou chuvosos.
+> **Escopo dos dados.** As seções 2–8 descrevem a v0 e a seção 9 acrescenta 28–30/11 (temporal e três nebulizações manuais). Os números da v0 vêm de **uma colônia de *Melipona fasciculata* (tiúba), um nó (N01), ~4,5 dias úteis, tempo estável e ensolarado**, no quintal da casa de um integrante. Não extrapolar para *Apis mellifera*, para o apiário da Fase 3, nem para dias nublados ou chuvosos.
 
 ---
 
@@ -173,3 +173,95 @@ O pipeline foi feito para ser realimentado: novos dias em `coleta_dados/` → `r
 | ML-10 | Bit 14 das flags (`kPumpRequest`) é novo no registro canônico | 🟡 registrar na Arquitetura; nuvem e dashboard hoje guardam as flags sem interpretar esse bit |
 
 Sobre eliminar o sensor interno: **viável como estudo** (MAE de 0,2 °C e mesma decisão de bomba nestes dias), mas **não recomendado como decisão** antes de ML-3 e ML-4. Na atuação, o sensor externo enxerga a nebulização, o que reduz o risco do laço fechado. Em troca, ele fica exposto a água e sol, e é justamente a falha dele que tira o sistema do ar (27/11).
+
+## 9. Atualização v1 (30/11/2026): dados novos, nebulizações e alerta
+
+### 9.1 O que mudou no escopo
+
+Por falta de tempo, **o acionamento automático do atuador (S3 → ESP32-C3) fica fora desta etapa**. O fluxo agora é:
+
+```text
+TinyML prevê T_in ≥ t_on em +60 min  →  alerta (bit 14 das flags)  →  sessão LoRa imediata
+  →  central  →  API (DynamoDB)  →  painel mostra "Alerta de calor"  →  a equipe liga a bomba à mão
+```
+
+O objetivo imediato é verificar se a nebulização entrega resultado.
+
+### 9.2 Dados
+
+| Fonte | Registros | Observação |
+|---|---|---|
+| microSD (`coleta1e2`) | 770 | 21/11 23:20 → 27/11 13:30 |
+| DynamoDB (`results-2.csv`, nó 1 = N01) | 257 a mais | 24/11 08:30–08:40 (faltavam no SD) e **28/11 16:50 → 30/11 11:00** |
+| **Utilizáveis após QC** | **919 em 3 segmentos** | 22/11 11:50 → 30/11 11:00 |
+
+- Os 730 registros presentes nas duas fontes são idênticos. O pipeline lê o campo `raw` (registro canônico em base64) e, onde há duplicata, fica com o microSD.
+- **Problema na nuvem:** o nó 1 tem registros de bancada de 05/10 (e dois com data em 2099) nos `seq` 1–40. Como a ingestão é idempotente por `(node_id, seq)`, os 40 primeiros registros de campo (TEST_FAST) foram descartados como duplicata. Não afeta o ML, mas qualquer reinício de `seq` perde dados 🔴. Sugestão: zerar a tabela do nó antes de cada campanha, ou incluir uma época de campanha na chave.
+- 27/11 de manhã: falha do SHT30 externo (RH = 0), já excluída pelo QC. Lacuna de ~27 h entre 27/11 13:30 e 28/11 16:50.
+- 28/11 16:50: dois registros com o mesmo `ts` (*cold boot* seguido do ciclo normal); fica o último.
+- **Temporal (28/11 ~20:20):** a T_ext cai 5,3 °C e a RH_ext sobe 30 pontos em 10 min; a T_in só desce ~0,5 °C por 10 min. Fica no treino, porque é dinâmica natural.
+- **29/11 foi mais fresco:** T_ext máx. 39,9 °C (contra 43–47 °C antes) e T_in máx. 36,0 °C (contra ~38 °C). 🔴 Confirmar se o sensor externo foi reinstalado em outro lugar depois da falha de 27/11. Se foi, o sensor virtual precisa ser re-treinado só com os dados novos.
+
+### 9.3 Nebulizações manuais (efeito na T_in) 🟡
+
+O pipeline exclui do treino as nebulizações e os 60 min seguintes. O efeito é medido contra duas referências:
+- a **previsão feita no início da nebulização** pelo modelo sem nebulização (validação deixando o dia de fora);
+- a **variação da T_in no mesmo horário dos dias sem nebulização** (dias análogos).
+
+Figura `../analysis/ml/out/figs/08_nebulizacoes.png`; tabela `../analysis/ml/out/nebulizacoes_efeito.csv`.
+
+| Nebulização | T_in no início | Medida − prevista, +30 min | Medida − prevista, +60 min | ΔT_in em 60 min: medida × dias análogos |
+|---|---|---|---|---|
+| 28/11 18:00–18:30 (30 min, T_in caindo) | 35,6 °C | −0,18 °C (1,1 σ) | −0,54 °C (2,1 σ) | −1,05 × −0,73 ± 0,17 °C |
+| 29/11 10:50–11:10 (20 min, subindo 0,5 °C/10 min) | 34,8 °C | −0,36 °C (2,2 σ) | **−1,90 °C** (7,5 σ) | +0,85 × +1,96 ± 0,13 °C |
+| 30/11 10:30–10:40 (10 min, subindo) | 33,4 °C | −0,19 °C (1,2 σ) | (dados acabam às 11:00) | 30 min: +0,84 × +1,44 ± 0,09 °C |
+
+σ = RMSE da previsão fora da amostra no mesmo horizonte.
+
+**Leitura:**
+- Nas três nebulizações, a T_in ficou **abaixo do previsto e abaixo dos dias análogos**. A direção é consistente com um efeito de resfriamento.
+- Em 29/11 a T_in parou de subir logo depois da nebulização e ficou em ~35,5–36 °C pelo resto da manhã, enquanto o modelo previa 37,5 °C em +60 min.
+- **Mas o dia todo foi mais fresco** (§9.2). O sensor virtual, que estima a T_in a partir da T_ext do momento, ficou **abaixo** da T_in medida durante e depois da nebulização (+0,5 a +0,9 °C). Ou seja, o ambiente externo esfriou junto, e parte da diferença de −1,9 °C é tempo, não nebulização.
+- O sensor externo registra a nebulização: T_ext −1,4 °C e RH_ext +0,7 a +4,2 pontos durante as nebulizações de 28 e 29/11.
+
+**Conclusão:** há um sinal **indicativo** de resfriamento, de ~0,2–0,4 °C em 30 min (1–2 σ), mas três eventos curtos e sem controle não provam o efeito.
+
+**Protocolo sugerido para os próximos dias:**
+- Nebulizar sempre quando o alerta disparar, por um tempo fixo (por exemplo, 20 min), e anotar início e fim.
+- Alternar dias com e sem nebulização em condições de tempo parecidas.
+- Se possível, manter uma segunda caixa sem nebulização como controle.
+
+### 9.4 Modelos com os dados novos
+
+| Previsão de T_in (MLP) | Deixando um dia de fora: MAE / P95 | Temporal, treino ≤ 27/11 e teste 28–30/11: MAE / P95 | Persistência no teste temporal |
+|---|---|---|---|
+| +30 min | 0,115 / 0,30 °C | 0,121 / 0,30 °C | 0,226 °C |
+| **+60 min (exportado)** | **0,171 / 0,48 °C** | **0,195 / 0,60 °C** | 0,454 °C |
+| +90 min | 0,227 / 0,59 °C | 0,282 / 0,92 °C | 0,701 °C |
+
+- O modelo generaliza para os dias novos sem perder muito: +60 min fica em 0,20 °C, contra 0,45 °C da persistência.
+- **Escolha de +60 min:** como a bomba é ligada à mão, o alerta precisa chegar com antecedência. Com +60 min, o alerta sai **60 min antes** da regra nas subidas completas (25 e 26/11).
+  - Alertas sem episódio correspondente na regra: 29/11 (a T_in chegou a 35,98 °C, a um centésimo do limiar, e a equipe nebulizou), 23/11 às 09:40 (dura 20 min, falso) e 30/11 às 10:20 (não pode ser julgado, porque os dados acabam às 11:00).
+  - O de +30 min dispara 30 min antes e com menos alertas extras.
+  - `config.HORIZON_MIN` troca entre os dois.
+- **Os alertas coincidem com a decisão da equipe:** o +30 min dispara em 29/11 às 10:50, exatamente quando a nebulização foi feita; o +60 min dispara em 30/11 às 10:20, 10 min antes da nebulização manual.
+- **Sensor virtual (linear):** MAE de 0,24 °C deixando um dia de fora, mas **0,37 °C no teste temporal**, com erro maior nos dias novos (28/11: 0,71; 30/11: 0,46). É coerente com uma possível mudança de posição do sensor externo (§9.2).
+- **Janela do TinyML ampliada para 07–19h** (🟡; D34 previa 07–18h). Na v0 todos os episódios eram cortados às 17:50 com a T_in ainda ~35,5 °C, e a equipe nebulizou às 18:00.
+
+### 9.5 Firmware e painel
+
+- **`sensor_ml`**: quando o alerta **liga ou desliga**, o nó abre uma **sessão LoRa imediata**, fora da sessão horária. O registro do ciclo, já com o bit 14, vai junto com o *backlog* pendente.
+  - A linha `ml` do `events.log` marca `(LIGOU)` / `(DESLIGOU)`.
+  - Sem mudança de alerta, a sessão continua sendo horária.
+- **Painel** (`dashboard/js/app.js`): faixa vermelha "Alerta de calor (TinyML): nebulizar", com o início do alerta e a última T_in, enquanto a leitura mais recente tiver o bit 14.
+  - 🔴 Não foi testado no navegador e precisa ser republicado no S3.
+- **Teste nativo** (`test_tinyml`, 7/7 no host): agora também confere quando o alerta muda. 🔴 `sensor_ml` ainda não foi compilado para o S3 (ML-9).
+
+### 9.6 Pendências novas
+
+| ID | Item | Estado |
+|---|---|---|
+| ML-11 | `seq` repetido entre bancada e campo apaga registros na nuvem | 🔴 nuvem |
+| ML-12 | Posição do sensor externo depois de 27/11 | 🔴 confirmar com a equipe; re-treinar o sensor virtual se mudou |
+| ML-13 | Efeito da nebulização só indicativo (3 eventos, sem controle) | 🔴 protocolo da §9.3 |
+| ML-14 | Alerta no painel sem teste no navegador | 🔴 testar com `?mock` forçando o bit 14 e republicar |
