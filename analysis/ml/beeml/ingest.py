@@ -96,10 +96,51 @@ def decode(df: pd.DataFrame, utc_offset_h: int) -> pd.DataFrame:
     return out
 
 
-def load_all(data_root: Path, utc_offset_h: int) -> pd.DataFrame:
+CANON_FMT = "<IhHhHHHH4BH"  # RecordV1, 24 B
+assert struct.calcsize(CANON_FMT) == 24
+
+
+def read_cloud_csv(path: Path, node_map: dict) -> pd.DataFrame:
+    """Export do DynamoDB: decodifica a coluna `raw` (RecordV1 em base64), que é a
+    fonte da verdade; as colunas já convertidas pela Lambda são ignoradas."""
+    import base64
+
+    c = pd.read_csv(path)
+    c = c[c.node_id.isin(node_map)].copy()
+    rows = [struct.unpack(CANON_FMT, base64.b64decode(b)) for b in c["raw"]]
+    df = pd.DataFrame(rows, columns=["ts", "t_in_c", "rh_in_c", "t_out_c", "rh_out_c", "vbat_mv", "vib_rms_c",
+                                     "vib_peak_c", "b0", "b1", "b2", "b3", "flags"])
+    df["seq"] = c.seq.to_numpy()
+    df["crc_ok"] = True  # o enlace LoRa já validou o CRC do quadro
+    for k in range(12):
+        df[f"sht_raw{k}"] = U16_INV
+    df["fifo_overruns"] = 0
+    df["wake_ms"] = 0
+    df["campaign"] = path.stem
+    df["node"] = c.node_id.map(node_map).to_numpy()
+    df["day_dir"] = "nuvem"
+    df["src_offset"] = -1
+    return df
+
+
+def load_all(data_root: Path, utc_offset_h: int, cloud_csvs=(), node_map=None, campaign_start=None) -> pd.DataFrame:
     days = find_days(data_root)
-    if not days:
-        raise SystemExit(f"nenhum rec.bin encontrado em {data_root}")
-    df = decode(pd.concat([read_day(d) for d in days], ignore_index=True), utc_offset_h)
-    df = df.sort_values(["campaign", "node", "ts", "seq"]).reset_index(drop=True)
+    parts = [read_day(d) for d in days]
+    for p in cloud_csvs:
+        parts.append(read_cloud_csv(p, node_map or {}))
+    if not parts:
+        raise SystemExit(f"nenhum rec.bin nem export da nuvem em {data_root}")
+    raw = pd.concat(parts, ignore_index=True)
+    raw["source"] = np.where(raw.day_dir == "nuvem", "nuvem", "microsd")
+    df = decode(raw, utc_offset_h)
+    df["source"] = raw.source.to_numpy()
+    # campanha de campo: descarta bancada e epochs inválidos guardados na nuvem
+    if campaign_start:
+        start = df.node.map({k: pd.Timestamp(v) for k, v in campaign_start.items()})
+        df = df[(df.t_local >= start) & (df.t_local < pd.Timestamp.now() + pd.Timedelta(days=1))]
+    # mesmo (nó, seq) nas duas fontes: fica o microSD (registro estendido)
+    df = df.sort_values(["node", "seq", "source"], key=lambda s: s.map({"microsd": 0, "nuvem": 1}) if s.name == "source" else s)
+    df = df.drop_duplicates(["node", "seq"], keep="first")
+    df["campaign"] = "campo"
+    df = df.sort_values(["node", "ts", "seq"]).reset_index(drop=True)
     return df

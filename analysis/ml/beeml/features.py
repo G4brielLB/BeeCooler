@@ -73,8 +73,13 @@ class FeatState:
         return (hist[-1] - hist[j]) / (dt / 600) if dt > 0 else 0.0
 
 
-def build(df: pd.DataFrame, taus, horizon_min: int) -> pd.DataFrame:
-    """Tabela de features + alvos, só com registros utilizáveis."""
+def build(df: pd.DataFrame, taus, horizon_min: int, horizons=()) -> pd.DataFrame:
+    """Tabela de features + alvos, só com registros utilizáveis.
+
+    Alvos: t_in_fut / dt_in_fut no horizonte do modelo exportado e t_in_fut_<h> para
+    cada horizonte avaliado. `train_ok` = a amostra e o alvo não estão sob efeito de
+    nebulização manual (o modelo aprende só a dinâmica natural).
+    """
     u = df[df.usable].copy()
     st = FeatState(taus=tuple(taus))
     rows = []
@@ -87,12 +92,26 @@ def build(df: pd.DataFrame, taus, horizon_min: int) -> pd.DataFrame:
         f = st.update(r.ts, r.t_in, r.rh_in, r.t_out, r.rh_out, hour)
         f.update(ts=r.ts, t_local=r.t_local, seg_id=r.seg_id, node=r.node, day=r.t_local.strftime("%Y-%m-%d"),
                  hour=hour, vib_rms_mg=r.vib_rms_mg if r.valid_vib else np.nan,
+                 event=getattr(r, "event", ""), neb_effect=bool(getattr(r, "neb_effect", False)),
                  **{f"band{k}_db": getattr(r, f"band{k}_db") if r.valid_vib else np.nan for k in range(4)})
         rows.append(f)
     X = pd.DataFrame(rows)
     # alvo: T_in exatamente em ts + horizonte, no mesmo segmento
     key = X.set_index(["seg_id", "ts"]).t_in
-    tgt = [key.get((s, t + horizon_min * 60), np.nan) for s, t in zip(X.seg_id, X.ts)]
-    X[f"t_in_fut"] = tgt
+    neb = X.set_index(["seg_id", "ts"]).neb_effect
+    hs = sorted(set(horizons) | {horizon_min})
+    for h in hs:
+        X[f"t_in_fut_{h}"] = [key.get((sg, t + h * 60), np.nan) for sg, t in zip(X.seg_id, X.ts)]
+    X["t_in_fut"] = X[f"t_in_fut_{horizon_min}"]
     X["dt_in_fut"] = X.t_in_fut - X.t_in
+    # fora do treino: amostra ou qualquer ponto até o maior horizonte sob efeito de nebulização
+    hmax = max(hs) * 60
+    bad = []
+    for sg, t, nb in zip(X.seg_id, X.ts, X.neb_effect):
+        if nb:
+            bad.append(True)
+            continue
+        win = neb.loc[sg]
+        bad.append(bool(win[(win.index > t) & (win.index <= t + hmax)].any()))
+    X["train_ok"] = ~np.array(bad)
     return X

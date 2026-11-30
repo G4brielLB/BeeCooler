@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 import config as cfg
-from beeml import eda, export, features, ingest, labels, qc, train
+from beeml import eda, events, export, features, ingest, labels, qc, train
 
 
 def jdump(obj, path):
@@ -29,14 +29,14 @@ def main():
     (out / "figs").mkdir(parents=True, exist_ok=True)
 
     # 1. ingestão + QC
-    raw = ingest.load_all(cfg.DATA_ROOT, cfg.UTC_OFFSET_H)
-    df = qc.apply_qc(raw, cfg.QC)
+    raw = ingest.load_all(cfg.DATA_ROOT, cfg.UTC_OFFSET_H, cfg.CLOUD_CSVS, cfg.CLOUD_NODE_MAP, cfg.CAMPAIGN_START)
+    df = qc.mark_events(qc.apply_qc(raw, cfg.QC), cfg.EVENTS, cfg.NEB_AFTER_MIN)
     df.to_csv(out / "registros_qc.csv", index=False)
     summ = qc.qc_summary(df)
     print("[qc]", json.dumps(summ, ensure_ascii=False, default=str))
 
     # 2. features + rótulos
-    X = features.build(df, cfg.EMA_TAUS_MIN, cfg.HORIZON_MIN)
+    X = features.build(df, cfg.EMA_TAUS_MIN, cfg.HORIZON_MIN, cfg.HORIZONS_EVAL)
     X = labels.add_labels(X, cfg.LABEL, cfg.HORIZON_MIN)
     X.to_csv(out / "features_rotulos.csv", index=False)
     ep = labels.episodes(X, "pump_rule")
@@ -61,25 +61,45 @@ def main():
     eda.fig_vibration(X, out / "figs/04_vibracao.png")
     eda.fig_labels(X, cfg.LABEL, out / "figs/05_rotulos.png")
 
-    # 4. modelos (LODO)
+    # 4. modelos: deixando um dia de fora (LODO) e temporal (treina até 27/11, testa nos dias novos)
     res = {}
     D_vs, res["VS"] = train.lodo(X, "VS", cfg)
     D_fc, res["FC"] = train.lodo(X, "FC", cfg)
+    _, res["VS_holdout"] = train.validate(X, "VS", cfg, split="holdout")
+    res["horizontes"] = {}
+    preds_h = {}
+    for h in cfg.HORIZONS_EVAL:
+        Dh, rl = train.validate(X, "FC", cfg, horizon=h, split="lodo")
+        _, rh = train.validate(X, "FC", cfg, horizon=h, split="holdout")
+        preds_h[h] = Dh
+        lab_h = dict(cfg.LABEL)
+        res["horizontes"][str(h)] = {
+            "lodo": {k: rl[k]["geral"] for k in ("persistencia", "linear", "mlp")},
+            "holdout": {k: rh[k]["geral"] for k in ("persistencia", "linear", "mlp")},
+            "holdout_diurno": {k: rh[k]["diurno"] for k in ("persistencia", "linear", "mlp")},
+            "decisao_mlp": train.decision_eval(Dh, "pred_mlp", lab_h, "FC"),
+        }
     res["decisao"] = {
         "FC_mlp": train.decision_eval(D_fc, "pred_mlp", cfg.LABEL, "FC"),
         "FC_linear": train.decision_eval(D_fc, "pred_linear", cfg.LABEL, "FC"),
         "FC_persistencia": train.decision_eval(D_fc, "pred_persistencia", cfg.LABEL, "FC"),
-        "VS_mlp": train.decision_eval(D_vs, "pred_mlp", cfg.LABEL, "VS"),
         "VS_linear": train.decision_eval(D_vs, "pred_linear", cfg.LABEL, "VS"),
     }
     D_vs.to_csv(out / "pred_lodo_sensor_virtual.csv", index=False)
     D_fc.to_csv(out / "pred_lodo_previsao.csv", index=False)
-    eda.fig_pred(D_vs, [("pred_mlp", "MLP"), ("pred_linear", "linear"), ("pred_media_horaria", "média horária")],
+    eda.fig_pred(D_vs, [("pred_linear", "linear"), ("pred_media_horaria", "média horária")],
                  "Sensor virtual: T_in estimada só com o sensor externo (validação deixando o dia de fora)",
                  out / "figs/06_sensor_virtual.png")
     eda.fig_pred(D_fc, [("pred_mlp", "MLP"), ("pred_persistencia", "persistência")],
                  f"Previsão de T_in em +{cfg.HORIZON_MIN} min (validação deixando o dia de fora)",
                  out / "figs/07_previsao.png", truth="t_in_fut")
+
+    # 4b. nebulizações manuais: efeito na T_in
+    resid_sd = {h: res["horizontes"][str(h)]["lodo"]["mlp"]["rmse"] for h in cfg.HORIZONS_EVAL}
+    neb = events.analyze(X, preds_h, cfg.EVENTS, "mlp", resid_sd)
+    neb.to_csv(out / "nebulizacoes_efeito.csv", index=False)
+    res["nebulizacoes"] = neb.to_dict("records")
+    eda.fig_events(X, preds_h, cfg.EVENTS, "mlp", out / "figs/08_nebulizacoes.png")
 
     # 5. modelo final (todos os dados) + exportação para C
     exp = export.export_all(X, cfg, out, res)

@@ -107,3 +107,27 @@ def fig_pred(D, cols, title, path, truth="t_in"):
     ax.set_ylabel("T_in (°C)"); ax.legend(loc="lower left", ncol=4); _fmt_time(ax)
     ax.set_title(title, loc="left")
     fig.tight_layout(); fig.savefig(path, dpi=130); plt.close(fig)
+
+
+def fig_events(X, preds_h, events, model, path):
+    """Uma coluna por nebulização: T_in medida, previsões feitas no início (+h) e janela."""
+    nebs = [e for e in events if e["kind"] == "nebulizacao"]
+    fig, axs = plt.subplots(1, len(nebs), figsize=(4.2 * len(nebs), 3.6), sharey=True, squeeze=False)
+    for ax, e in zip(axs[0], nebs):
+        a, b = pd.Timestamp(e["start"]), pd.Timestamp(e["end"])
+        w = X[(X.t_local >= a - pd.Timedelta(minutes=90)) & (X.t_local <= a + pd.Timedelta(minutes=120))]
+        ax.axvspan(a, b, color=C_MDL, alpha=0.18, lw=0, label="nebulização")
+        ax.plot(w.t_local, w.t_in, color=C_IN, lw=1.6, label="T_in medida")
+        for (h, D), mk in zip(sorted(preds_h.items()), ["o", "s", "D"]):
+            p = D[D.t_local == a]
+            if len(p):
+                ax.plot([a, a + pd.Timedelta(minutes=h)], [p.t_in.iloc[0], p[f"pred_{model}"].iloc[0]], ls="--",
+                        color=C_OUT, lw=1)
+                ax.plot(a + pd.Timedelta(minutes=h), p[f"pred_{model}"].iloc[0], mk, ms=8, color=C_OUT,
+                        mec=SURF, mew=1.5, label=f"previsto +{h} min")
+        ax.set_title(a.strftime("%d/%m %H:%M") + "–" + b.strftime("%H:%M"), loc="left")
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
+    axs[0][0].set_ylabel("T_in (°C)")
+    axs[0][0].legend(loc="upper left", fontsize=7)
+    fig.suptitle("Nebulizações manuais: T_in medida × prevista no início (modelo sem nebulização)", x=0.01, ha="left")
+    fig.tight_layout(); fig.savefig(path, dpi=130); plt.close(fig)
