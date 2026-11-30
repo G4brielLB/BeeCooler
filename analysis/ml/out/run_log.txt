@@ -1,10 +1,10 @@
-[qc] {"registros_total": 1027, "registros_utilizaveis": 919, "motivos_exclusao": {"test_fast": 80, "sht_out": 27, "ts_duplicado": 1}, "vibracao_invalida_entre_utilizaveis": 16, "segmentos": 3, "periodo_local": ["2026-11-22 11:50:00", "2026-11-30 11:00:00"], "por_dia_utilizaveis": {"2026-11-22": 73, "2026-11-23": 144, "2026-11-24": 130, "2026-11-25": 144, "2026-11-26": 144, "2026-11-27": 30, "2026-11-28": 43, "2026-11-29": 144, "2026-11-30": 67}, "sht_leituras_2e3_identicas_frac": 0.997, "sht_leitura1_repete_ciclo_anterior_frac": 0.997, "vbat_validos": 0, "por_fonte": {"microsd": 770, "nuvem": 257}, "utilizaveis_sob_efeito_de_nebulizacao": 23, "falha_ext_sem_flag_firmware": 27}
+[qc] {"registros_total": 1033, "registros_utilizaveis": 925, "motivos_exclusao": {"test_fast": 80, "sht_out": 27, "ts_duplicado": 1}, "vibracao_invalida_entre_utilizaveis": 16, "segmentos": 3, "periodo_local": ["2026-11-22 11:50:00", "2026-11-30 12:00:00"], "por_dia_utilizaveis": {"2026-11-22": 73, "2026-11-23": 144, "2026-11-24": 130, "2026-11-25": 144, "2026-11-26": 144, "2026-11-27": 30, "2026-11-28": 43, "2026-11-29": 144, "2026-11-30": 73}, "sht_leituras_2e3_identicas_frac": 0.997, "sht_leitura1_repete_ciclo_anterior_frac": 0.997, "vbat_validos": 0, "por_fonte": {"microsd": 770, "nuvem": 263}, "utilizaveis_sob_efeito_de_nebulizacao": 27, "falha_ext_sem_flag_firmware": 27}
 
 [VS] LODO
-  media_horaria    MAE=0.646  P95=1.51  max=2.54  | diurno MAE=0.527
+  media_horaria    MAE=0.650  P95=1.55  max=2.54  | diurno MAE=0.538
   linear           MAE=0.242  P95=0.63  max=1.23  | diurno MAE=0.228
-  arvore_d5        MAE=0.270  P95=0.64  max=1.12  | diurno MAE=0.253
-  mlp              MAE=0.378  P95=1.02  max=5.38  | diurno MAE=0.439
+  arvore_d5        MAE=0.268  P95=0.64  max=1.12  | diurno MAE=0.249
+  mlp              MAE=0.419  P95=1.03  max=4.41  | diurno MAE=0.456
 
 [FC] LODO
   persistencia     MAE=0.542  P95=1.66  max=3.65  | diurno MAE=0.720
@@ -14,11 +14,11 @@
   mlp              MAE=0.171  P95=0.48  max=2.32  | diurno MAE=0.224
 
 [decisão]
-  FC_mlp           {'min_ligada_regra_reativa': 1990, 'min_ligada_ideal': 2170, 'min_ligada_modelo': 2680, 'precisao_vs_ideal': 0.802, 'recall_vs_ideal': 0.991, 'acionamentos_regra': 5, 'acionamentos_modelo': 8, 'antecipacao_media_min': 30.0}
-  FC_linear        {'min_ligada_regra_reativa': 1990, 'min_ligada_ideal': 2170, 'min_ligada_modelo': 2600, 'precisao_vs_ideal': 0.819, 'recall_vs_ideal': 0.982, 'acionamentos_regra': 5, 'acionamentos_modelo': 7, 'antecipacao_media_min': 26.0}
+  FC_mlp           {'min_ligada_regra_reativa': 1990, 'min_ligada_ideal': 2170, 'min_ligada_modelo': 2740, 'precisao_vs_ideal': 0.785, 'recall_vs_ideal': 0.991, 'acionamentos_regra': 5, 'acionamentos_modelo': 8, 'antecipacao_media_min': 30.0}
+  FC_linear        {'min_ligada_regra_reativa': 1990, 'min_ligada_ideal': 2170, 'min_ligada_modelo': 2660, 'precisao_vs_ideal': 0.801, 'recall_vs_ideal': 0.982, 'acionamentos_regra': 5, 'acionamentos_modelo': 8, 'antecipacao_media_min': 26.0}
   FC_persistencia  {'min_ligada_regra_reativa': 1990, 'min_ligada_ideal': 2170, 'min_ligada_modelo': 1990, 'precisao_vs_ideal': 1.0, 'recall_vs_ideal': 0.917, 'acionamentos_regra': 5, 'acionamentos_modelo': 5, 'antecipacao_media_min': 0.0}
   VS_linear        {'min_ligada_regra_reativa': 1990, 'min_ligada_ideal': 1990, 'min_ligada_modelo': 2000, 'precisao_vs_ideal': 0.995, 'recall_vs_ideal': 1.0, 'acionamentos_regra': 5, 'acionamentos_modelo': 5, 'antecipacao_media_min': 2.0}
 
-[sensibilidade t_on] {'35.0': {'episodios': 7, 'min_ligada_por_dia_completo': 438.0, 'inicio_mediano': '10:40'}, '36.0': {'episodios': 6, 'min_ligada_por_dia_completo': 338.0, 'inicio_mediano': '11:00'}, '37.0': {'episodios': 5, 'min_ligada_por_dia_completo': 316.0, 'inicio_mediano': '11:30'}}
+[sensibilidade t_on] {'35.0': {'episodios': 8, 'min_ligada_por_dia_completo': 438.0, 'inicio_mediano': '11:00'}, '36.0': {'episodios': 6, 'min_ligada_por_dia_completo': 338.0, 'inicio_mediano': '11:00'}, '37.0': {'episodios': 5, 'min_ligada_por_dia_completo': 316.0, 'inicio_mediano': '11:30'}}
 
-[exportação] {'modelo_escolhido': {'FC': 'mlp', 'VS': 'linear'}, 'fc_parametros': 321, 'vs_parametros': 10, 'bytes_pesos_float32': 1476, 'bytes_pesos_int8': 577, 'int8_vs_float_max_dif_C': 0.012911309699816798, 'treino_amostras_fc': 847, 'treino_amostras_vs': 859, 'paridade_c': 'amostras=919  max|dif| previsao=3.81e-006  sensor_virtual=3.81e-006  previsao_int8=6.20e-006  divergencias=0  bomba_divergente=0 OK'}
+[exportação] {'modelo_escolhido': {'FC': 'mlp', 'VS': 'linear'}, 'fc_parametros': 321, 'vs_parametros': 10, 'bytes_pesos_float32': 1476, 'bytes_pesos_int8': 577, 'int8_vs_float_max_dif_C': 0.012911309699816798, 'treino_amostras_fc': 847, 'treino_amostras_vs': 861, 'paridade_c': 'amostras=925  max|dif| previsao=3.81e-006  sensor_virtual=7.63e-006  previsao_int8=6.20e-006  divergencias=0  bomba_divergente=0 OK'}

@@ -45,6 +45,12 @@ EVENTS = [
     dict(kind="temporal", start="2026-11-28 20:20", end="2026-11-28 20:30"),
 ]
 NEB_AFTER_MIN = 60
+# Contrafactual "sem nebulização": a partir do último registro antes da nebulização
+# (corte), simula a T_in até `until` com modelos treinados sem nebulização.
+COUNTERFACTUAL = [
+    dict(cut="2026-11-29 10:40", start="2026-11-29 10:50", end="2026-11-29 11:10", until="2026-11-29 14:00"),
+    dict(cut="2026-11-30 10:20", start="2026-11-30 10:30", end="2026-11-30 10:40", until="2026-11-30 14:00"),
+]
 
 # ---------------------------------------------------------------- QC
 QC = dict(

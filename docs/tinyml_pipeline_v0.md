@@ -1,6 +1,6 @@
 # BeeCooler — Pipeline de TinyML v0 (atuação e sensor virtual)
 
-**Versão:** v1 — 30/11/2026 (v0 de 27/11; a seção 9 resume o que mudou) · **Código:** `../analysis/ml/` (`run_all.py`) · **Dados:** `coleta_dados/coleta1e2/BEE/N01/` (microSD, 22–27/11) e `coleta_dados/results-2.csv` (export do DynamoDB, até 30/11 11:00) — campo, tiúba, quintal; fora do repositório, caminho em `BEECOOLER_DATA` ou `config.DATA_ROOT`)
+**Versão:** v1 — 30/11/2026 (v0 de 27/11; a seção 9 resume o que mudou) · **Código:** `../analysis/ml/` (`run_all.py`) · **Dados:** `coleta_dados/coleta1e2/BEE/N01/` (microSD, 22–27/11) e `coleta_dados/results-3.csv` (export do DynamoDB, até 30/11 12:00) — campo, tiúba, quintal; fora do repositório, caminho em `BEECOOLER_DATA` ou `config.DATA_ROOT`)
 Convenção: `✅` fechado · `🟡` provisório · `🔴` pendente de medição ou validação.
 
 > **Escopo dos dados.** As seções 2–8 descrevem a v0 e a seção 9 acrescenta 28–30/11 (temporal e três nebulizações manuais). Os números da v0 vêm de **uma colônia de *Melipona fasciculata* (tiúba), um nó (N01), ~4,5 dias úteis, tempo estável e ensolarado**, no quintal da casa de um integrante. Não extrapolar para *Apis mellifera*, para o apiário da Fase 3, nem para dias nublados ou chuvosos.
@@ -281,3 +281,54 @@ Figura `../analysis/ml/out/figs/08_nebulizacoes.png` (com a faixa dos dias sem n
 | ML-12 | Posição do sensor externo depois de 27/11 | 🔴 confirmar com a equipe; re-treinar o sensor virtual se mudou |
 | ML-13 | Efeito da nebulização (freio e estabilidade) claro só em 29/11; os outros eventos são curtos ou estão fora da subida | 🔴 protocolo da §9.3 |
 | ML-14 | Alerta no painel sem teste no navegador | 🔴 testar com `?mock` forçando o bit 14 e republicar |
+| ML-15 | Queda da T_in em 30/11 11:50–12:00 sem nebulização anotada | 🔴 conferir com a equipe |
+
+### 9.7 Simulação "sem nebulização" até 14h (contrafactual)
+
+Dados até 30/11 12:00 (`coleta_dados/results-3.csv`, que substitui o `results-2.csv`). Código em `../analysis/ml/beeml/counterfactual.py`; figura `../analysis/ml/out/figs/09_contrafactual.png`; tabela `../analysis/ml/out/contrafactual_sem_nebulizacao.csv`.
+
+**Como foi feita:**
+- **Corte:** o último registro antes de cada nebulização (29/11 às 10:40; 30/11 às 10:20). A simulação usa só o que foi medido até o corte.
+- **Modelo:** uma MLP multi-saída (média de 5 sementes) e uma regressão linear multi-saída preveem de uma vez a T_in de +10 a +200 min.
+  - O modelo de +60 min não pode ser encadeado passo a passo: ele exigiria a T_ext futura, que a própria nebulização altera.
+  - Modelos separados por horizonte davam trajetórias com saltos de até 1,4 °C entre passos vizinhos; por isso, um modelo só para todos os horizontes.
+- **Treino:** todos os dias exceto o simulado, só com amostras cuja janela inteira fica longe de nebulização.
+- **Incerteza:** percentis 5–95 % do erro fora da amostra (deixando um dia de fora), com previsões partindo do mesmo horário (±40 min) em dias sem nebulização.
+- **Terceira referência:** os dias sem nebulização nos mesmos horários, ancorados na T_in do corte.
+
+**Qual referência pesa mais:** nos primeiros 10–20 min, quando a nebulização ainda não agiu, o **linear acompanha a medida** (viés de −0,03 e −0,02 °C). A **MLP superestima** (+0,13 °C nos dois dias): ela foi treinada em dias mais quentes e extrapola mal para 29 e 30/11. O linear é a referência principal; MLP e dias análogos delimitam o intervalo.
+
+**29/11 (nebulização de 20 min às 10:50; corte às 10:40, T_in = 34,31 °C):**
+
+| Hora | Medida (com nebulização) | Linear (faixa 5–95 %) | MLP | Dias análogos | Medida − referências |
+|---|---|---|---|---|---|
+| 11:00 | 35,20 | 35,18 (35,08–35,61) | 35,47 | 35,19 | ~0: ainda sem efeito |
+| 11:30 | 35,59 | 36,39 (36,17–37,60) | 36,97 | 36,26 | −0,7 a −1,4 |
+| 12:00 | 35,54 | 37,27 (36,58–39,13) | 38,05 | 36,81 | **−1,3 a −2,5** |
+| 12:30 | 35,91 | 37,80 (36,58–39,87) | 38,47 | 36,48 | −0,6 a −2,6 |
+| 13:00 | 35,87 | 38,06 (36,61–39,60) | 38,26 | 36,06 | −0,2 a −2,4 |
+| 14:00 | 35,80 | 38,06 (36,57–38,91) | 37,38 | 35,69 | +0,1 a −2,3 |
+| Inclinação na hora depois do fim (°C/10 min) | **+0,02** | +0,31 | +0,37 | +0,21 | |
+| Máxima até 14h | **35,98** | 38,13 | 38,47 | 36,84 | **−0,9 a −2,5** |
+
+- A medida sai **abaixo da faixa 5–95 % do linear** a partir de 11:30, e assim fica até 14h.
+- As três referências preveem que a T_in continuaria subindo depois da nebulização (+0,2 a +0,4 °C a cada 10 min) até um pico de 36,8–38,5 °C entre 12:00 e 12:40. A medida **parou de subir** e ficou entre 35,5 e 36,0 °C.
+- Depois das 13h as referências divergem. Os dias análogos descem à tarde e encostam na medida às 14h; os modelos ficam em 37,4–38,1 °C. Ou seja, o efeito certo é **cortar o pico do meio-dia**. Abaixo do nível da tarde, a diferença é incerta.
+
+**30/11 (nebulização de 10 min às 10:30; corte às 10:20, T_in = 33,06 °C; dados até 12:00):**
+
+| Hora | Medida | Linear (faixa 5–95 %) | MLP | Dias análogos |
+|---|---|---|---|---|
+| 11:00 | 34,22 | 34,50 (34,32–35,46) | 35,19 | 34,99 |
+| 11:30 | 35,29 | 35,53 (35,18–37,34) | 36,65 | 36,06 |
+| 12:00 | 35,65 | 36,32 (35,28–38,58) | 37,77 | 36,61 |
+| Inclinação na hora depois do fim | **+0,30** | +0,35 | +0,50 | +0,37 |
+
+- Com só 10 min de nebulização, a T_in **continuou subindo**, um pouco mais devagar que todas as referências. Às 12:00 ficou 0,7 °C abaixo do linear, mas **dentro da faixa**: efeito pequeno e não distinguível da incerteza.
+- A queda de 35,96 para 35,65 °C entre 11:50 e 12:00 (com a T_ext caindo de 41,1 para 39,4 °C) não tem nebulização anotada 🔴: conferir com a equipe se houve outra nebulização ou nuvem.
+
+**Conclusão (🟡, dois eventos):**
+1. O efeito da nebulização é **frear a subida e segurar a T_in num patamar**, não derrubar a temperatura. Em nenhum dos dois casos a T_in medida caiu durante ou logo depois da nebulização; a subida é que parou (29/11) ou desacelerou (30/11).
+2. Em 29/11, 20 min de nebulização no meio da subida evitaram um pico de ~37–38,5 °C. A T_in ficou ~2 °C abaixo do previsto por 1–2 h, abaixo da faixa de incerteza do modelo.
+3. A **duração importa**: 20 min deram um efeito claro; 10 min, um efeito pequeno e dentro da incerteza.
+4. Para o protocolo: o momento mais útil para nebulizar é **no começo da subida rápida** (10:00–11:00, +0,5 °C a cada 10 min), que é quando o alerta de +60 min dispara. Testar 20 min como dose padrão.

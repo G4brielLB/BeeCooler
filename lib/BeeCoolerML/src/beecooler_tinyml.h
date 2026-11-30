@@ -45,15 +45,15 @@ static const float *const FC_B[3] = {FC_B0, FC_B1, FC_B2};
    Entradas (padronizadas com VS_MU/VS_SD): t_out, rh_out, ema_out_30, ema_out_60, ema_out_120, ema_out_240, ema_rh_out_60, h_sin, h_cos */
 #define VS_N_IN 9
 #define VS_N_LAYERS 1
-static const float VS_MU[9] = {3.37327003e+01f, 4.87046204e+01f, 3.38393517e+01f, 3.39779778e+01f, 3.42463989e+01f, 3.46917953e+01f, 4.82027931e+01f, -2.51194760e-02f, 1.11445501e-01f};
-static const float VS_SD[9] = {4.23923635e+00f, 1.18145380e+01f, 4.19201136e+00f, 4.09674358e+00f, 3.84257865e+00f, 3.34471583e+00f, 1.12113562e+01f, 7.13990510e-01f, 6.90772355e-01f};
+static const float VS_MU[9] = {3.37454605e+01f, 4.86797791e+01f, 3.38526573e+01f, 3.39879532e+01f, 3.42504807e+01f, 3.46896896e+01f, 4.81911240e+01f, -2.50104647e-02f, 1.08864851e-01f};
+static const float VS_SD[9] = {4.24256516e+00f, 1.18120375e+01f, 4.19621181e+00f, 4.09720135e+00f, 3.83904839e+00f, 3.34111857e+00f, 1.12009554e+01f, 7.13165164e-01f, 6.92039311e-01f};
 static const int VS_DIMS[2] = {9, 1};
-static const float VS_W0[9] = {-4.44368482e-01f, -7.75695592e-02f, 8.08392882e-01f, 1.85754812e+00f, 1.20225298e+00f, -2.10618734e-01f, 6.38160169e-01f, 8.47859085e-02f, 4.07474965e-01f};
-static const int8_t VS_W0_Q[9] = {-30, -5, 55, 127, 82, -14, 44, 6, 28};
-static const float VS_B0[1] = {3.37388229e+01f};
+static const float VS_W0[9] = {-4.35601562e-01f, -7.54884183e-02f, 7.96810329e-01f, 1.85495710e+00f, 1.20833957e+00f, -2.11360633e-01f, 6.34753406e-01f, 8.57432410e-02f, 4.08489913e-01f};
+static const int8_t VS_W0_Q[9] = {-30, -5, 55, 127, 83, -14, 43, 6, 28};
+static const float VS_B0[1] = {3.37436218e+01f};
 static const float *const VS_W[1] = {VS_W0};
 static const int8_t *const VS_WQ[1] = {VS_W0_Q};
-static const float VS_WS[1] = {1.46263634e-02f};
+static const float VS_WS[1] = {1.46059617e-02f};
 static const float *const VS_B[1] = {VS_B0};
 
 

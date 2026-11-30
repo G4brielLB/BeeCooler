@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 import config as cfg
-from beeml import eda, events, export, features, ingest, labels, qc, train
+from beeml import counterfactual, eda, events, export, features, ingest, labels, qc, train
 
 
 def jdump(obj, path):
@@ -100,6 +100,17 @@ def main():
     neb.to_csv(out / "nebulizacoes_efeito.csv", index=False)
     res["nebulizacoes"] = neb.to_dict("records")
     eda.fig_events(X, preds_h, cfg.EVENTS, "mlp", out / "figs/08_nebulizacoes.png")
+
+    # 4c. contrafactual: T_in simulada sem nebulização a partir do corte
+    neb_days = {pd.Timestamp(e["start"]).strftime("%Y-%m-%d") for e in cfg.EVENTS if e["kind"] == "nebulizacao"}
+    sims, res["contrafactual"] = [], []
+    for c in cfg.COUNTERFACTUAL:
+        sim = counterfactual.simulate(X, cfg, c["cut"], c["until"], neb_days)
+        sims.append((c, sim))
+        res["contrafactual"].append(counterfactual.summarize(sim, c["start"], c["end"]))
+    if sims:
+        pd.concat([s_ for _, s_ in sims]).to_csv(out / "contrafactual_sem_nebulizacao.csv", index=False)
+        eda.fig_counterfactual(sims, out / "figs/09_contrafactual.png")
 
     # 5. modelo final (todos os dados) + exportação para C
     exp = export.export_all(X, cfg, out, res)

@@ -143,3 +143,27 @@ def fig_events(X, preds_h, events, model, path):
     axs[0][0].legend(loc="upper left", fontsize=7)
     fig.suptitle("Nebulizações manuais: T_in medida × prevista no início (modelo sem nebulização)", x=0.01, ha="left")
     fig.tight_layout(); fig.savefig(path, dpi=130); plt.close(fig)
+
+
+def fig_counterfactual(sims, path):
+    """T_in medida (com nebulização) × simulada sem nebulização a partir do corte."""
+    fig, axs = plt.subplots(1, len(sims), figsize=(6.2 * len(sims), 4.0), sharey=True, squeeze=False)
+    for ax, (c, s) in zip(axs[0], sims):
+        a, b, cut = pd.Timestamp(c["start"]), pd.Timestamp(c["end"]), pd.Timestamp(c["cut"])
+        t = [cut] + list(s.hora)
+        f = lambda col: [s.t_in_corte.iloc[0]] + list(s[col])
+        ax.axvspan(a, b, color=C_MDL, alpha=0.18, lw=0, label="nebulização")
+        ax.fill_between(t, f("linear_lo"), f("linear_hi"), color=C_OUT, alpha=0.12, lw=0, label="linear: faixa 5–95 %")
+        ax.plot(t, f("sim_linear"), color=C_OUT, lw=1.6, ls="--", label="sem nebulização: linear")
+        ax.plot(t, f("sim_mlp"), color="#6250d6", lw=1.4, ls="-.", label="sem nebulização: MLP")
+        ax.plot(t, f("analogos_media"), color=C_MUTED, lw=1.2, ls=":", label="sem nebulização: dias análogos")
+        m = s.dropna(subset=["medido"])
+        ax.plot([cut] + list(m.hora), [s.t_in_corte.iloc[0]] + list(m.medido), color=C_IN, lw=2.2,
+                label="medida (com nebulização)")
+        ax.axvline(cut, color=C_MUTED, lw=0.8)
+        ax.annotate("corte", (cut, ax.get_ylim()[0]), xytext=(3, 4), textcoords="offset points", fontsize=8, color=C_MUTED)
+        ax.set_title(f"{a:%d/%m}: nebulização {a:%H:%M}–{b:%H:%M}, simulação a partir de {cut:%H:%M}", loc="left")
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
+    axs[0][0].set_ylabel("T_in (°C)")
+    axs[0][0].legend(loc="lower right", fontsize=7)
+    fig.tight_layout(); fig.savefig(path, dpi=130); plt.close(fig)
