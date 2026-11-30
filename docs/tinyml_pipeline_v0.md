@@ -3,6 +3,8 @@
 **Versão:** v1 — 30/11/2026 (v0 de 27/11; a seção 9 resume o que mudou) · **Código:** `../analysis/ml/` (`run_all.py`) · **Dados:** `coleta_dados/coleta1e2/BEE/N01/` (microSD, 22–27/11) e `coleta_dados/results-3.csv` (export do DynamoDB, até 30/11 12:00) — campo, tiúba, quintal; fora do repositório, caminho em `BEECOOLER_DATA` ou `config.DATA_ROOT`)
 Convenção: `✅` fechado · `🟡` provisório · `🔴` pendente de medição ou validação.
 
+> **Para usar** (rotina de campo, gravar o firmware, retreinar): [`tinyml_guia_uso.md`](tinyml_guia_uso.md). Este documento é o registro técnico: as seções 1–8 são da **v0 (dados até 27/11, previsão de +30 min)**; o estado atual (+60 min, alerta pelo LoRa, nebulizações) está na **seção 9**.
+
 > **Escopo dos dados.** As seções 2–8 descrevem a v0 e a seção 9 acrescenta 28–30/11 (temporal e três nebulizações manuais). Os números da v0 vêm de **uma colônia de *Melipona fasciculata* (tiúba), um nó (N01), ~4,5 dias úteis, tempo estável e ensolarado**, no quintal da casa de um integrante. Não extrapolar para *Apis mellifera*, para o apiário da Fase 3, nem para dias nublados ou chuvosos.
 
 ---
@@ -54,7 +56,7 @@ Figuras em `../analysis/ml/out/figs/` (`01_serie_qc`, `02_perfil_horario`, `03_i
 
 - **T_in**: ~30–31 °C de madrugada; sobe das 9h às 12h; **pico de 38,0 ± 0,4 °C perto do meio-dia e patamar de 37–37,5 °C até ~16h** em todos os dias completos.
 - **Noite**: T_in fica ~2,3 °C acima da T_ext (isolamento da caixa somado ao calor da colônia). **De dia**: T_in fica abaixo da T_ext.
-- **T_ext**: sobe até 43–47 °C entre 10h e 11h e cai para 39–40 °C ao meio-dia. Esse é o padrão de **sol direto no sensor externo**, seguido de sombra: ele mede "aquele ponto", não a temperatura do ar. O modelo aprende essa instalação; mudar o sensor de lugar exige re-treino.
+- **T_ext**: sobe até 43–47 °C entre 10h e 11h e cai para 39–40 °C ao meio-dia. Esse é o padrão de **sol direto no sensor externo**, seguido de sombra (a equipe confirmou em 30/11 que **a caixa entra na sombra perto do meio-dia**; por isso o pico da T_in fica entre 11:30 e 12:00, e depois ela cai um pouco e estabiliza): ele mede "aquele ponto", não a temperatura do ar. O modelo aprende essa instalação; mudar o sensor de lugar exige re-treino.
 - **Inércia térmica**: T_in segue melhor uma versão suavizada da T_ext do que a instantânea (EMAs de 30–240 min; `03_inercia.png`).
 - **Vibração**: RMS de 24–26 mg com deriva diária que acompanha a temperatura; energia por banda plana ao longo do dia. **Nenhum sinal de atividade da colônia visível nos resumos** — coerente com a pendência P6 (SNR do ADXL345). A vibração não entra nos modelos v0. A análise do `raw.bin` (espectros) fica pendente 🔴.
 
@@ -281,7 +283,7 @@ Figura `../analysis/ml/out/figs/08_nebulizacoes.png` (com a faixa dos dias sem n
 | ML-12 | Posição do sensor externo depois de 27/11 | 🔴 confirmar com a equipe; re-treinar o sensor virtual se mudou |
 | ML-13 | Efeito da nebulização (freio e estabilidade) claro só em 29/11; os outros eventos são curtos ou estão fora da subida | 🔴 protocolo da §9.3 |
 | ML-14 | Alerta no painel sem teste no navegador | 🔴 testar com `?mock` forçando o bit 14 e republicar |
-| ML-15 | Queda da T_in em 30/11 11:50–12:00 sem nebulização anotada | 🔴 conferir com a equipe |
+| ML-15 | Queda da T_in em 30/11 11:50–12:00 sem nebulização anotada | ✅ sombra: a caixa entra na sombra perto do meio-dia (equipe, 30/11) |
 
 ### 9.7 Simulação "sem nebulização" até 14h (contrafactual)
 
@@ -325,10 +327,11 @@ Dados até 30/11 12:00 (`coleta_dados/results-3.csv`, que substitui o `results-2
 | Inclinação na hora depois do fim | **+0,30** | +0,35 | +0,50 | +0,37 |
 
 - Com só 10 min de nebulização, a T_in **continuou subindo**, um pouco mais devagar que todas as referências. Às 12:00 ficou 0,7 °C abaixo do linear, mas **dentro da faixa**: efeito pequeno e não distinguível da incerteza.
-- A queda de 35,96 para 35,65 °C entre 11:50 e 12:00 (com a T_ext caindo de 41,1 para 39,4 °C) não tem nebulização anotada 🔴: conferir com a equipe se houve outra nebulização ou nuvem.
+- A queda de 35,96 para 35,65 °C entre 11:50 e 12:00 (com a T_ext caindo de 41,1 para 39,4 °C) é a **sombra do meio-dia**, não outra nebulização (equipe, 30/11).
 
 **Conclusão (🟡, dois eventos):**
 1. O efeito da nebulização é **frear a subida e segurar a T_in num patamar**, não derrubar a temperatura. Em nenhum dos dois casos a T_in medida caiu durante ou logo depois da nebulização; a subida é que parou (29/11) ou desacelerou (30/11).
 2. Em 29/11, 20 min de nebulização no meio da subida evitaram um pico de ~37–38,5 °C. A T_in ficou ~2 °C abaixo do previsto por 1–2 h, abaixo da faixa de incerteza do modelo.
 3. A **duração importa**: 20 min deram um efeito claro; 10 min, um efeito pequeno e dentro da incerteza.
-4. Para o protocolo: o momento mais útil para nebulizar é **no começo da subida rápida** (10:00–11:00, +0,5 °C a cada 10 min), que é quando o alerta de +60 min dispara. Testar 20 min como dose padrão.
+4. **Sombra do meio-dia:** perto das 12h a caixa entra na sombra, e a T_in para de subir sozinha. A nebulização só precisa segurar a subida entre o começo da subida rápida (~10h, +0,5 °C a cada 10 min) e a sombra. Em 29/11, 20 min às 10:50 bastaram para que a T_in chegasse à sombra ~2 °C abaixo do pico habitual. O alerta de +60 min dispara justamente nessa janela.
+5. Para o protocolo: nebulizar **20 min quando o alerta ligar** e anotar os horários. Não é preciso nebulizar depois que a caixa entra na sombra.
