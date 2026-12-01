@@ -1131,8 +1131,7 @@ bool runTinyMl(const RecordV1& record, bool rtc_valid, uint32_t seq, RawSink* si
            "ml seq=%lu motivo=%s bomba=%d t_in=%.2f prev%dmin=%.2f virtual=%.2f h=%.2f us=%lu",
            static_cast<unsigned long>(seq), BeeCoolerML::reasonName(ml.reason), ml.pump ? 1 : 0,
            ml.t_in_used, BeeCoolerML::horizonMinutes(), ml.t_pred, ml.t_virtual, ml.hour_local, dt_us);
-  Serial.printf("[%s]
-", line);
+  Serial.printf("[%s]\n", line);
   if (sink->available()) sink->logEvent(line);
   return ml.pump;
 }
