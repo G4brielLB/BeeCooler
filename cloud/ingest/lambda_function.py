@@ -4,7 +4,7 @@ import os
 import time
 import boto3
 from decimal import Decimal
-from record import decode_v1, decode_status
+from record import decode_v1, decode_status, decode_heat_alert
 
 # Força o uso da região us-east-2
 dynamodb = boto3.resource('dynamodb', region_name='us-east-2')
@@ -75,10 +75,16 @@ def handle_telemetry(event):
                     return response(400, {"error": "Trecho com tamanho que não é múltiplo de 24 B"})
             except Exception:
                 return response(400, {"error": "Base64 inválido em runs[].data"})
+        for ev in session.get("events") or []:
+            try:
+                base64.b64decode(ev.get("data", ""), validate=True)
+            except Exception:
+                return response(400, {"error": "Base64 inválido em events[].data"})
 
     stored = 0
     duplicates = 0
     conflicts = 0
+    alerts = 0
 
     for session in body.get("sessions", []):
         node_id = session.get("node_id")
@@ -115,12 +121,14 @@ def handle_telemetry(event):
                 k += 1
 
         update_node_state(node_id, gateway_id, session, max_seq, new_attempts)
+        alerts += store_events(node_id, gateway_id, session)
 
     return response(200, {
         "upload_id": body.get("upload_id"),
         "stored": stored,
         "duplicates": duplicates,
         "conflicts": conflicts,
+        "alerts": alerts,
         "commands": []
     })
 
@@ -178,6 +186,42 @@ def update_node_state(node_id, gateway_id, session, max_seq, new_attempts):
             )
         except check_failed:
             pass
+
+def store_events(node_id, gateway_id, session):
+    """Alertas do TinyML (sessions[].events). Um item por alerta em
+    NODE#<id>/ALERT#<ts> (idempotente pelo ts: reenvio não duplica) e o mais
+    recente copiado no NODE#<id>/STATUS, lido por GET /v1/nodes/{id}/status."""
+    if node_id is None:
+        return 0
+    check_failed = dynamodb.meta.client.exceptions.ConditionalCheckFailedException
+    key = {"PK": f"NODE#{node_id}", "SK": "STATUS"}
+    new = 0
+    for ev in session.get("events") or []:
+        try:
+            alert = decode_heat_alert(base64.b64decode(ev.get("data", "")))
+        except ValueError as e:
+            # Tipo novo de EVENT não pode mandar o lote inteiro para a quarentena.
+            print(f"[telemetry] EVENT ignorado do nó {node_id}: {e}")
+            continue
+        alert.update({"seq": ev.get("seq"), "rx_time": ev.get("rx_time") or session.get("rx_time"),
+                      "gateway_id": gateway_id, "received_at": int(time.time())})
+        try:
+            state_table.put_item(
+                Item={"PK": f"NODE#{node_id}", "SK": f"ALERT#{alert['ts']:010d}", **alert},
+                ConditionExpression="attribute_not_exists(SK)")
+            new += 1
+        except check_failed:
+            continue
+        try:
+            state_table.update_item(
+                Key=key,
+                UpdateExpression="SET #a = :a, #t = :t",
+                ConditionExpression="attribute_not_exists(#t) OR #t < :t",
+                ExpressionAttributeNames={"#a": "last_alert", "#t": "last_alert_ts"},
+                ExpressionAttributeValues={":a": alert, ":t": alert["ts"]})
+        except check_failed:
+            pass
+    return new
 
 def handle_heartbeat(event):
     headers = event.get("headers", {})

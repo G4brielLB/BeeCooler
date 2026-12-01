@@ -220,6 +220,38 @@ Result decodeStatus(const uint8_t* p, size_t length, Status& s) {
   return Result::kOk;
 }
 
+Result encodeHeatAlert(Header header, const HeatAlert& a, uint8_t* out,
+                       size_t capacity, size_t& out_size) {
+  uint8_t payload[kEventPayloadSize];
+  payload[0] = static_cast<uint8_t>(a.type);
+  payload[1] = a.horizon_min;
+  put32(payload + 2, a.ts);
+  put16(payload + 6, static_cast<uint16_t>(a.t_in));
+  put16(payload + 8, static_cast<uint16_t>(a.t_pred));
+  put16(payload + 10, static_cast<uint16_t>(a.comfort_max));
+  payload[12] = a.streak;
+  payload[13] = a.reason;
+  put16(payload + 14, a.flags);
+  header.type = FrameType::kEvent;
+  header.n_rec = 0U;
+  return encodeFrame(header, payload, sizeof(payload), out, capacity, out_size);
+}
+
+Result decodeHeatAlert(const uint8_t* p, size_t length, HeatAlert& a) {
+  if (p == nullptr || length != kEventPayloadSize) return Result::kBadPayload;
+  if (p[0] != static_cast<uint8_t>(EventType::kHeatForecast)) return Result::kBadPayload;
+  a.type = EventType::kHeatForecast;
+  a.horizon_min = p[1];
+  a.ts = get32(p + 2);
+  a.t_in = static_cast<int16_t>(get16(p + 6));
+  a.t_pred = static_cast<int16_t>(get16(p + 8));
+  a.comfort_max = static_cast<int16_t>(get16(p + 10));
+  a.streak = p[12];
+  a.reason = p[13];
+  a.flags = get16(p + 14);
+  return Result::kOk;
+}
+
 Result decodeHello(const uint8_t* p, size_t length, Hello& h) {
   if (p == nullptr || length != kHelloPayloadSize) return Result::kBadPayload;
   h.fw_version = get16(p);

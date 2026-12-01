@@ -214,6 +214,8 @@ def get_node_status(node_id):
         "vbat_load": it.get("vbat_load"),
         "fw_version": it.get("fw_version"),
         "status_at": it.get("status_at"),
+        # Último alerta do TinyML (EVENT): ts, target_ts, t_in, t_pred, comfort_max...
+        "last_alert": it.get("last_alert"),
     }
 
 

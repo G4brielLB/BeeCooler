@@ -97,3 +97,32 @@ def decode_status(buf: bytes) -> dict:
         'vbat_load': _v(vbat_mv, U16_NA, 0.001),
         'fw_version': fw_text(fw),
     }
+
+# EVENT (16 bytes, BeeCoolerLink::HeatAlert): alerta do TinyML no nó.
+# type u8, horizon_min u8, ts u32, t_in i16, t_pred i16, comfort_max i16,
+# streak u8, reason u8, flags u16 (temperaturas em 0,01 °C).
+EVENT = struct.Struct('<BBIhhhBBH')
+assert EVENT.size == 16
+EVENT_HEAT_FORECAST = 1
+
+ML_REASONS = ['ok', 'aquecendo', 'noite', 'ext_invalido', 'int_virtual', 'sem_sensor', 'sem_relogio']
+
+def decode_heat_alert(buf: bytes) -> dict:
+    """Descodifica o EVENT de alerta. ValueError se o tamanho ou o tipo não baterem."""
+    if len(buf) != EVENT.size:
+        raise ValueError(f"Tamanho de EVENT inválido: esperado {EVENT.size} bytes, recebido {len(buf)}")
+    etype, horizon, ts, t_in, t_pred, limit, streak, reason, flags = EVENT.unpack(buf)
+    if etype != EVENT_HEAT_FORECAST:
+        raise ValueError(f"Tipo de EVENT desconhecido: {etype}")
+    return {
+        'type': 'heat_forecast',
+        'ts': ts,                                  # registro que confirmou o alerta
+        'target_ts': ts + 60 * horizon,            # hora prevista para passar do limite
+        'horizon_min': horizon,
+        't_in': _v(t_in, I16_NA, 0.01),
+        't_pred': _v(t_pred, I16_NA, 0.01),
+        'comfort_max': _v(limit, I16_NA, 0.01),
+        'streak': streak,
+        'ml_reason': ML_REASONS[reason] if reason < len(ML_REASONS) else f'código {reason}',
+        'flags': flags,
+    }

@@ -130,6 +130,38 @@ class LambdaTest(unittest.TestCase):
         self.assertEqual((st["backlog"], st["sd_free_mb"], st["rssi"], st["vbat_load"]), (3, 1200, -71, 3.95))
         self.assertEqual((st["reset_reason"], st["fw_version"], st["snr"]), ("deep sleep", "1.0", None))
 
+    def test_alerta_tinyml(self):
+        ts = self.t0 + 600
+        ev = struct.pack('<BBIhhhBBH', 1, 60, ts, 3452, 3721, 3500, 2, 0, 0x4000)
+        unknown = struct.pack('<BBIhhhBBH', 9, 60, ts, 0, 0, 0, 0, 0, 0)
+
+        def send(events):
+            return self.post("/v1/telemetry", {
+                "v": 1, "gateway_id": "GW01", "upload_id": 2, "sessions": [{
+                    "node_id": 1, "boot_id": 7, "rx_time": ts + 30, "rssi": 0, "snr": 0,
+                    "attempts": [1], "status": None,
+                    "runs": [{"first_seq": 1, "rec_ver": 1,
+                              "data": base64.b64encode(record(ts, flags=0x4000)).decode()}],
+                    "events": [{"seq": 1, "rx_time": ts + 30, "data": base64.b64encode(e).decode()}
+                               for e in events]}]})
+
+        r = send([ev, unknown])  # tipo desconhecido é ignorado, não vira 400
+        self.assertEqual(r["statusCode"], 200)
+        self.assertEqual(json.loads(r["body"])["alerts"], 1)
+        r = send([ev])  # reenvio do mesmo alerta: idempotente
+        self.assertEqual(json.loads(r["body"])["alerts"], 0)
+
+        code, st = self.get("GET /v1/nodes/{node_id}/status", {"node_id": "1"})
+        self.assertEqual(code, 200)
+        a = st["last_alert"]
+        self.assertEqual((a["ts"], a["target_ts"], a["horizon_min"]), (ts, ts + 3600, 60))
+        self.assertEqual((a["t_in"], a["t_pred"], a["comfort_max"], a["streak"]), (34.52, 37.21, 35, 2))
+        self.assertEqual(a["ml_reason"], "ok")
+
+        r = self.post("/v1/telemetry", {"gateway_id": "GW01", "sessions": [{"node_id": 1, "runs": [],
+                                         "events": [{"seq": 1, "data": "%%%"}]}]})
+        self.assertEqual(r["statusCode"], 400)
+
     def test_heartbeat(self):
         self.assertEqual(self.get("GET /v1/gateways/{gateway_id}/status", {"gateway_id": "GW01"})[0], 404)
         self.post("/v1/gateway/heartbeat", {"gateway_id": "GW01", "uptime_s": 120, "heap_free": 180000,

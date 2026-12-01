@@ -54,6 +54,24 @@ struct LevelParams {
 // `time_divisor` > 1 compresses every period (BEE_TEST_FAST uses 20).
 LevelParams levelParams(uint8_t level, uint32_t time_divisor);
 
+// Night schedule (local time, start_h inclusive, end_h exclusive): a longer
+// cycle and LoRa sessions only at local times that are multiples of
+// `lora_period_s` counted from local midnight (21600 s -> 18h, 0h, 6h, 12h).
+// Periods are production values; `time_divisor` compresses them like
+// levelParams. It only lengthens a level's periods, never shortens them.
+struct NightSchedule {
+  uint8_t start_h;
+  uint8_t end_h;
+  uint32_t cycle_period_s;
+  uint32_t lora_period_s;
+};
+// Local hour (0..23) of a UTC timestamp.
+uint8_t localHour(uint32_t utc, int utc_offset_h);
+bool isNightSlot(uint32_t slot_utc, int utc_offset_h, const NightSchedule& night);
+LevelParams nightParams(LevelParams day, const NightSchedule& night, uint32_t time_divisor);
+// isLoraSlot() aligned to local midnight instead of UTC midnight.
+bool isLocalLoraSlot(uint32_t slot_utc, uint32_t lora_period_s, int utc_offset_h);
+
 struct PowerState {
   uint8_t level;
   uint8_t pending_level;

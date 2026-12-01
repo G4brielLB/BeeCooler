@@ -43,6 +43,37 @@ void test_scheduler() {
   TEST_ASSERT_EQUAL_UINT32(50, loraOffsetSeconds(2));
 }
 
+// 2026-11-25 12:00 local (UTC-3) = 15:00 UTC
+static const uint32_t kNoonLocalUtc = 1795618800U;
+
+void test_night_schedule() {
+  const NightSchedule night = {18U, 6U, 1800U, 21600U};
+  const int off = -3;
+  const uint32_t h = 3600U;
+  TEST_ASSERT_EQUAL_UINT8(12, localHour(kNoonLocalUtc, off));
+  TEST_ASSERT_FALSE(isNightSlot(kNoonLocalUtc + 5U * h + 3000U, off, night));  // 17:50
+  TEST_ASSERT_TRUE(isNightSlot(kNoonLocalUtc + 6U * h, off, night));           // 18:00
+  TEST_ASSERT_TRUE(isNightSlot(kNoonLocalUtc + 17U * h + 1800U, off, night));  // 05:30
+  TEST_ASSERT_FALSE(isNightSlot(kNoonLocalUtc + 18U * h, off, night));         // 06:00
+
+  const LevelParams n0 = nightParams(levelParams(0, 1), night, 1);
+  TEST_ASSERT_EQUAL_UINT32(1800, n0.cycle_period_s);
+  TEST_ASSERT_EQUAL_UINT32(21600, n0.lora_period_s);
+  // critical level already slower: untouched
+  const LevelParams n2 = nightParams(levelParams(2, 1), night, 1);
+  TEST_ASSERT_EQUAL_UINT32(1800, n2.cycle_period_s);
+  TEST_ASSERT_EQUAL_UINT32(86400, n2.lora_period_s);
+  TEST_ASSERT_EQUAL_UINT32(0, nightParams(levelParams(3, 1), night, 1).lora_period_s);
+
+  // night sessions at 18h, 0h and 6h local; not at 21h
+  TEST_ASSERT_TRUE(isLocalLoraSlot(kNoonLocalUtc + 6U * h, 21600U, off));
+  TEST_ASSERT_TRUE(isLocalLoraSlot(kNoonLocalUtc + 12U * h, 21600U, off));
+  TEST_ASSERT_TRUE(isLocalLoraSlot(kNoonLocalUtc + 18U * h, 21600U, off));
+  TEST_ASSERT_FALSE(isLocalLoraSlot(kNoonLocalUtc + 9U * h, 21600U, off));
+  TEST_ASSERT_FALSE(isLocalLoraSlot(kNoonLocalUtc + 6U * h + 1800U, 21600U, off));
+  TEST_ASSERT_TRUE(isLocalLoraSlot(kNoonLocalUtc + h, 3600U, off));
+}
+
 void test_power_policy_hysteresis() {
   PowerState s = {0, 0, 0};
   // two low readings are not enough
@@ -195,6 +226,7 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_epoch_roundtrip);
   RUN_TEST(test_scheduler);
+  RUN_TEST(test_night_schedule);
   RUN_TEST(test_power_policy_hysteresis);
   RUN_TEST(test_level_params_fast);
   RUN_TEST(test_sht_decode);

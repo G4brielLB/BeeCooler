@@ -1,6 +1,6 @@
 /* Gerado por BeeCooler/analysis/ml/run_all.py — NÃO EDITAR À MÃO.
  * Treino: dados de campo N01 (tiúba, quintal), registros utilizáveis após QC.
- * Limiares 🟡 provisórios (config.LABEL). */
+ * O alerta (limite de conforto) fica em BeeCoolerML.cpp, fora deste arquivo. */
 #ifndef BEECOOLER_TINYML_H
 #define BEECOOLER_TINYML_H
 #include <stdint.h>
@@ -13,10 +13,6 @@ static const float BCML_TAUS_MIN[BCML_N_TAUS] = {30.0f, 60.0f, 120.0f, 240.0f};
 #define BCML_IDX_EMA240 3
 #define BCML_HORIZON_MIN 60
 #define BCML_WARMUP_MIN 60.0f
-#define BCML_T_ON 36.0f
-#define BCML_T_OFF 35.0f
-#define BCML_MIN_ON_MIN 20.0f
-#define BCML_MIN_OFF_MIN 20.0f
 #define BCML_DAY_H0 7.0f
 #define BCML_DAY_H1 18.0f
 
@@ -88,9 +84,6 @@ typedef struct {
   uint32_t tsh[4];
   uint8_t n;            /* amostras no histórico (até 4) */
   uint32_t age_s;
-  /* camada de decisão */
-  uint8_t pump_on;
-  uint32_t pump_since;
 } bcml_state_t;
 
 static void bcml_reset(bcml_state_t *s) { memset(s, 0, sizeof(*s)); }
@@ -150,21 +143,6 @@ static float bcml_virtual_tin(const bcml_feat_t *f, int use_int8) {
   float x[VS_N_IN] = {f->t_out, f->rh_out, f->ema_out[0], f->ema_out[1], f->ema_out[2], f->ema_out[3], f->ema_rh_out_60,
                       f->h_sin, f->h_cos};
   return bcml_mlp(x, VS_MU, VS_SD, VS_N_LAYERS, VS_DIMS, VS_W, VS_WQ, VS_WS, VS_B, use_int8);
-}
-
-/* Camada de decisão (regras de segurança). Devolve 1 = nebulizar.
-   Sem modelo confiável (aquecimento das EMAs), usa só a T_in medida. */
-static uint8_t bcml_decide(bcml_state_t *s, uint32_t ts, float hour_local, float t_in, float t_pred, int model_ok) {
-  float drive = (model_ok && t_pred > t_in) ? t_pred : t_in;
-  float held = s->pump_since ? (float)(ts - s->pump_since) / 60.0f : 1e9f;
-  if (hour_local < BCML_DAY_H0 || hour_local >= BCML_DAY_H1) {
-    if (s->pump_on) { s->pump_on = 0; s->pump_since = ts; }
-  } else if (!s->pump_on && drive >= BCML_T_ON && held >= BCML_MIN_OFF_MIN) {
-    s->pump_on = 1; s->pump_since = ts;
-  } else if (s->pump_on && drive <= BCML_T_OFF && held >= BCML_MIN_ON_MIN) {
-    s->pump_on = 0; s->pump_since = ts;
-  }
-  return s->pump_on;
 }
 
 #endif /* BEECOOLER_TINYML_H */

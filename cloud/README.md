@@ -19,6 +19,21 @@ Envie `ingest/lambda_function.py` e `ingest/record.py` (com `decode_status`). Mu
   `queue`, `quarantine`, `fw`); antes `uptime`, `free_heap` e `queue_len` chegavam sempre vazios;
 - `400` para trecho que não é múltiplo de 24 B, base64 inválido ou `rec_ver` desconhecido (Nuvem 5.3).
 
+### 1.1 Alertas do TinyML (`sessions[].events`)
+
+Sem rota nova: a central manda os alertas no mesmo `POST /v1/telemetry`, junto com os registros da sessão:
+
+```json
+"sessions": [{ "node_id": 1, "runs": [...], "status": "...",
+               "events": [{ "seq": 412, "rx_time": 1796036460, "data": "<16 B em base64>" }] }]
+```
+
+- `data` é o `HeatAlert` (`record.decode_heat_alert`): hora do registro que confirmou, T_in, previsão, limite de conforto, horizonte (min) e registros seguidos.
+- A Lambda grava `NODE#<id>/ALERT#<ts>` em `BeeCoolerState` (idempotente pelo `ts`) e copia o mais recente em `last_alert` no `NODE#<id>/STATUS`.
+- `GET /v1/nodes/{node_id}/status` devolve `last_alert` (com `target_ts` = hora prevista para passar do limite).
+- A resposta do POST ganha `alerts` (alertas novos gravados). Tipo de EVENT desconhecido é ignorado, não vira 400.
+- Corpo sem `events` continua igual ao de antes: atualizar a Lambda antes da central não quebra nada.
+
 ## 2. Índice `by_ts` em `BeeCoolerReadings`
 
 DynamoDB → `BeeCoolerReadings` → Índices → Criar índice: chave de partição `node_id` (Número),
