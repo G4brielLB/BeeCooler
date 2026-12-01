@@ -39,6 +39,24 @@ const API = (() => {
     return [1, 2, 3, 4].map(i => num(h[i]) || 0);
   };
 
+  // Último alerta do TinyML no STATUS: frame EVENT (HeatAlert) levado em sessions[].events do
+  // POST /v1/telemetry, gravado em NODE#<id>/ALERT#<ts> e copiado em last_alert
+  // (cloud/ingest/record.py, decode_heat_alert; branch feat/s3-firmware). Temperaturas já em °C.
+  const alert = a => {
+    if (!a || typeof a !== 'object') return null;
+    const o = {
+      ts: epoch(a.ts),                 // registro que confirmou o alerta
+      target_ts: epoch(a.target_ts),   // hora prevista para passar do limite (ts + horizonte)
+      horizon_min: num(a.horizon_min),
+      t_in: num(a.t_in),               // T_in usada pelo modelo
+      t_pred: num(a.t_pred),           // previsão para target_ts
+      comfort_max: num(a.comfort_max), // limite de conforto que a previsão passou
+      streak: num(a.streak),           // registros seguidos com a previsão acima do limite
+      ml_reason: a.ml_reason == null ? null : String(a.ml_reason),
+    };
+    return o.ts == null ? null : o;
+  };
+
   // Linha usada pelo painel: [ts, ti, ri, to, ro, rms, pk, b0, b1, b2, b3, vb, seq, flags]
   function reading(it) {
     const b = pick(it, 'band_db') || [];
@@ -99,6 +117,7 @@ const API = (() => {
         failed_sessions: num(s.failed_sessions),
         vbat_load: num(s.vbat_load),
         fw_version: pick(s, 'fw_version', 'fw'),
+        last_alert: alert(s.last_alert),
       };
     },
 

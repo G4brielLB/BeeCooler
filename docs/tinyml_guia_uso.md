@@ -8,7 +8,7 @@ Estado em 30/11/2026, branch `feat/tinyml`.
 ```text
 nó (sensor_ml) a cada 10 min: mede T/RH → TinyML prevê a T_in daqui a 60 min
   → se a previsão (ou a T_in medida) chega a 36 °C: ALERTA LIGOU
-  → sessão LoRa na hora → central → API → painel: "Alerta de calor (TinyML): nebulizar"
+  → sessão LoRa na hora → central → API → painel: card "Alerta de calor"
   → a equipe liga a bomba à mão
 ```
 
@@ -21,7 +21,7 @@ nó (sensor_ml) a cada 10 min: mede T/RH → TinyML prevê a T_in daqui a 60 min
 
 ## 2. Rotina de campo (enquanto o atuador não é automático)
 
-1. **Alerta ligou no painel** (faixa vermelha): ligar a nebulização por **20 min**.
+1. **Alerta ligou no painel** (card vermelho no topo): ligar a nebulização por **20 min**.
    - Com 20 min de nebulização no início da subida (29/11), a T_in parou de subir e ficou ~2 °C abaixo do previsto até a caixa entrar na sombra.
    - Com 10 min (30/11), o efeito foi pequeno.
 2. **Anotar** o horário de início e fim da nebulização (anotar também chuva, temporal, abertura da caixa ou mudança de posição de sensor). Essas anotações são essenciais para medir o efeito.
@@ -50,7 +50,7 @@ pio device monitor                    # linhas "[ml ...]" a cada ciclo
   - rode `pio test -e native -f test_tinyml`;
   - rode `pio run -e sensor_ml`;
   - teste na bancada com o `sensor_ml_fast`.
-- O painel com a faixa de alerta (`dashboard/js/app.js`) também precisa ser testado e republicado no S3.
+- O card de alerta do painel (`dashboard/js/app.js`) foi testado no navegador só com `?mock&alerta` (branch `feat/painel-tinyml`); falta republicar no S3 e ver um alerta real.
 
 ## 4. Retreinar com dados novos
 
@@ -102,7 +102,7 @@ uv pip install --python .venv/Scripts/python.exe -r requirements.txt
 | `lib/BeeCoolerML/` | TinyML em C (o cabeçalho é gerado; não editar à mão) |
 | `src/sensor_prod/main.cpp` | firmware; a parte do TinyML fica em `#if BEE_TINYML` |
 | `test/test_tinyml/` | teste nativo da lib contra o Python |
-| `dashboard/js/app.js` | faixa de alerta no painel |
+| `dashboard/js/app.js` | card de alerta no painel (`dashboard/BeeCooler_Dashboard.md`, seção v9) |
 | `docs/tinyml_pipeline_v0.md` | documento técnico completo (v0 e v1) |
 
 ## 6. Limites (ler antes de tirar conclusões)
