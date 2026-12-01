@@ -32,6 +32,7 @@ Só o bit chega à nuvem: **o valor previsto e o motivo detalhado não são tran
 
 - Visual enxuto (revisão de 01/12): sem etiqueta "TinyML", título só "Alerta de calor", sem o item de horizonte da previsão e sem as notas de rodapé (regra de desligamento, última leitura, origem do valor previsto).
 - Se o nó estiver sem contato há mais de `NODE_SILENT_MIN`, o card avisa que o estado pode estar desatualizado (é a única nota que fica no rodapé do card).
+- **`last_alert` (quando a API tiver):** a extensão do `POST /v1/telemetry` (frame EVENT do LoRa → campo `events` → `NODE#<id>/ALERT#<ts>`) expõe o último alerta em `GET /v1/nodes/{id}/status`, com previsão, `target_ts`, limite e registros seguidos. Se ele existir, o card usa esses valores: motivo "às hh:mm o modelo previu X °C para hh:mm, acima do limite de Y °C", itens "Temperatura prevista" e "Para", e o limite vindo do evento. O alerta também conta como ativo se o evento for do registro mais recente, mesmo sem o bit 14. Sem `last_alert`, vale a dedução pelo bit 14 descrita acima.
 - Os parâmetros (36 / 35 °C, 60 min, 07–18h, 20 min) ficam em `js/config.js`, chave `ML`, e precisam acompanhar `analysis/ml/config.py`. O limiar de 36 °C é provisório (🟡).
 - Só o firmware `sensor_ml` liga o bit 14. Com o `sensor_prod`, o card fica sempre em "Sem alerta".
 - A antiga faixa vermelha de alerta (lista de alertas do sistema) deixa de mostrar o TinyML; ela continua com API fora do ar, central sem contato, nó silencioso e modo de energia.

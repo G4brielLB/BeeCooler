@@ -39,6 +39,22 @@ const API = (() => {
     return [1, 2, 3, 4].map(i => num(h[i]) || 0);
   };
 
+  // Último alerta do TinyML no STATUS (NODE#<id>/ALERT#<ts>, vindo do campo `events` do POST /v1/telemetry).
+  // CONFERIR os nomes quando a Lambda for publicada; temperaturas em °C (acima de 200, centésimos de °C).
+  const temp = x => { const v = num(x); return v == null ? null : v > 200 ? v / 100 : v; };
+  const alert = a => {
+    if (!a || typeof a !== 'object') return null;
+    const o = {
+      ts: epoch(pick(a, 'ts', 'record_ts', 'time')),
+      t_in: temp(pick(a, 't_in', 'tin', 't_in_c')),
+      pred: temp(pick(a, 'pred', 'prediction', 'forecast', 't_pred', 'pred_t_in', 't_in_pred')),
+      target_ts: epoch(pick(a, 'target_ts', 'target')),
+      threshold: temp(pick(a, 'threshold', 'limit', 'limite', 't_on')),
+      streak: num(pick(a, 'count', 'streak', 'consecutive', 'consecutive_records')),
+    };
+    return o.ts == null ? null : o;
+  };
+
   // Linha usada pelo painel: [ts, ti, ri, to, ro, rms, pk, b0, b1, b2, b3, vb, seq, flags]
   function reading(it) {
     const b = pick(it, 'band_db') || [];
@@ -99,6 +115,7 @@ const API = (() => {
         failed_sessions: num(s.failed_sessions),
         vbat_load: num(s.vbat_load),
         fw_version: pick(s, 'fw_version', 'fw'),
+        last_alert: alert(pick(s, 'last_alert', 'alert')),
       };
     },
 

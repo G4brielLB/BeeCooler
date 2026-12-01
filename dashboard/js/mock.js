@@ -12,7 +12,9 @@ window.BEE_MOCK=(()=>{
   vib_rms:r[5],vib_peak:r[6],band_db:r.slice(7,11),vbat:r[11],flags:ON(i)?1<<14:0,power_level:0}));
  const last=items[items.length-1];
  const status={node_id:1,max_seq:last.seq,last_contact:last.ts,rssi:null,snr:null,backlog:0,power_level:0,
-  attempt_hist:[49,0,0,0],sd_free_mb:null,sd_errors:0,reset_reason:"poweron",failed_sessions:0,vbat_load:null,fw_version:"dev"};
+  attempt_hist:[49,0,0,0],sd_free_mb:null,sd_errors:0,reset_reason:"poweron",failed_sessions:0,vbat_load:null,fw_version:"dev",
+  // last_alert como o descrito para a extensão do POST /v1/telemetry (previsão ilustrativa)
+  last_alert:AL==null?null:(()=>{const x=items[AL=='fim'?38:items.length-1];return{ts:x.ts,t_in:x.t_in,pred:36.4,target_ts:x.ts+3600,threshold:36,count:AL=='fim'?9:6}})()};
  const heartbeat={gateway_id:"GW01",received_at:now-240,uptime_s:2900,free_heap:182000,wifi_rssi:-62,queue:0,quarantine:0,ntp_ok:true,fw_version:"dev"};
  const PAGE=20; // pequeno de propósito, para exercitar a paginação
  return async(path,q)=>{

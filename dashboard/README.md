@@ -37,8 +37,10 @@ python3 -m http.server 8000
 
 ## Alerta do TinyML
 
-Só o bit 14 das flags chega à nuvem. O valor previsto e o motivo detalhado ficam no `events.log` do microSD do nó.
-O card deduz o motivo do registro em que o alerta ligou:
+O card usa duas fontes:
+
+- **`last_alert` do `GET /v1/nodes/{id}/status`** (extensão do `POST /v1/telemetry` com o campo `events`, em desenvolvimento numa branch à parte): traz a hora do registro, a T_in, a previsão, a hora prevista (`target_ts`), o limite e quantos registros seguidos. Com ele, o motivo vira "às 10h40 o modelo previu 37,2 °C para 11h40, acima do limite de 36 °C". Os nomes dos campos são lidos de forma tolerante em `js/api.js` (marcados com CONFERIR) até a Lambda ser publicada.
+- **Bit 14 das flags** de cada registro. Sem `last_alert`, o card deduz o motivo do registro em que o alerta ligou:
 
 - T interna medida ≥ 36 °C: disparo pela medida.
 - T interna abaixo de 36 °C: disparo pela previsão de +60 min (o card mostra o horário previsto, disparo + 60 min).
@@ -51,18 +53,16 @@ Os parâmetros (`T_ON`, `T_OFF`, `HORIZON_MIN`, `WINDOW_H`, `MIST_MIN`) ficam em
 
 O painel publicado é um site estático num bucket S3 (`docs/nuvem_estado_2026-10-23.md`, na pasta da equipe). Para atualizar:
 
-1. Envie para a raiz do bucket, mantendo a pasta `js/`: `index.html`, `js/app.js`, `js/api.js`, `js/config.js` e `js/mock.js`. Os `.md` não vão.
-2. Confira o nome do documento de índice em *Properties → Static website hosting*. Em 23/10 o arquivo no bucket se chamava `index.htm`: ou envie o `index.html` com esse nome, ou mude o documento de índice para `index.html`.
-3. Se houver CloudFront na frente do bucket, crie uma invalidação de `/*`.
-4. Abra o endereço do site com Ctrl+F5 e confira `?mock&alerta` e os dados reais.
-
-Pela AWS CLI (com o nome do bucket da equipe no lugar de `<bucket>`):
+Bucket `beecooler-dashboard` (`us-east-2`), painel em `https://beecooler-dashboard.s3.us-east-2.amazonaws.com/index.html`.
+Vão `index.html` e a pasta `js/`; os `.md` não vão. `no-cache` faz o navegador conferir a versão a cada abertura, para ninguém ficar com um `app.js` antigo.
 
 ```powershell
 cd BeeCooler/dashboard
-aws s3 cp index.html s3://<bucket>/index.html --content-type "text/html; charset=utf-8"
-aws s3 sync js s3://<bucket>/js --content-type "application/javascript; charset=utf-8"
+aws s3 cp index.html s3://beecooler-dashboard/index.html --content-type "text/html; charset=utf-8" --cache-control no-cache
+aws s3 sync js s3://beecooler-dashboard/js --content-type "application/javascript; charset=utf-8" --cache-control no-cache
 ```
+
+Pelo console: S3 → `beecooler-dashboard` → Upload, com os mesmos arquivos. Depois, abra o painel com Ctrl+F5 e confira `?mock&alerta` e os dados reais.
 
 ## O que a API precisa ter
 

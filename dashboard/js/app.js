@@ -141,31 +141,39 @@ function pSys(){if(!D.rows.length&&!S.status&&!S.gw)return empty();
  tile('srv','Em funcionamento',g.uptime_s==null?'—':ago(NOW()-g.uptime_s),`Memória livre: ${g.free_heap==null?'—':Math.round(g.free_heap/1024)+' KB'} · firmware ${g.fw_version==null?'—':esc(g.fw_version)}`)}</div>`}
 
 // Card do alerta de calor do TinyML (firmware sensor_ml), sempre visível acima das abas.
-// Só o bit 14 das flags chega à nuvem: o valor previsto fica no events.log do microSD.
-// O motivo é deduzido do registro em que o alerta ligou: T interna medida >= T_ON (medida),
-// T interna ausente (sensor virtual) ou abaixo de T_ON (previsão de +HORIZON_MIN min).
-function mlCard(){const R=D.rows,n=R.length,L=n?R[n-1]:null,M=C.ML,H=M.HORIZON_MIN*60;
+// Duas fontes: o bit 14 das flags de cada registro e, quando a API tiver, o last_alert do STATUS
+// (frame EVENT do LoRa levado no campo events do POST /v1/telemetry), com previsão, hora prevista
+// e limite. Sem last_alert, o motivo é deduzido do registro em que o alerta ligou.
+function mlCard(){const R=D.rows,n=R.length,L=n?R[n-1]:null,M=C.ML,H=M.HORIZON_MIN*60,A=S.status&&S.status.last_alert;
  const it=(l,v)=>`<div><small>${l}</small><span>${v}</span></div>`,Tc=v=>v==null?'—':v.toFixed(1)+' °C',hh=t=>fmt(t,HM);
  if(!L)return['',`<div class="mlh">${ico('alert')}<b>Alerta de calor</b></div><div class="mln">${S.loading?'Carregando leituras…':'Sem leituras para avaliar o alerta.'}</div>`];
  // Episódios de alerta nos dados carregados: [índice em que ligou, índice da última leitura com alerta]
  const ep=[];let s0=-1;R.forEach((r,i)=>{const b=bit(r[FL],ALERT_BIT);if(b&&s0<0)s0=i;if(!b&&s0>=0){ep.push([s0,i-1]);s0=-1}});if(s0>=0)ep.push([s0,n-1]);
  const lc=S.status&&S.status.last_contact!=null?S.status.last_contact:L[0],stale=NOW()-lc>C.NODE_SILENT_MIN*60;
  const old=stale?`<b>Nó sem contato há ${ago(lc)}: o estado pode estar desatualizado.</b>`:'';
- if(bit(L[FL],ALERT_BIT)){const R0=R[ep[ep.length-1][0]],t0=R0[0],ti0=R0[1];
-  const why=ti0==null?`Sensor interno sem leitura no disparo: o alerta usa a T interna estimada pelo sensor externo (sensor virtual).`
-   :ti0>=M.T_ON?`A T interna medida chegou a ${Tc(ti0)} (limiar de ${M.T_ON} °C).`
-   :`O modelo previu T interna de ${M.T_ON} °C ou mais para ${hh(t0+H)}, ${M.HORIZON_MIN} min depois do disparo. A medida no disparo era ${Tc(ti0)}.`;
+ const thr=A&&A.threshold!=null?A.threshold:M.T_ON;
+ // Ativo: o registro mais recente tem o bit 14 ou o último evento de alerta é desse registro (ou mais novo).
+ if(bit(L[FL],ALERT_BIT)||(A&&A.ts>=L[0])){
+  const e=bit(L[FL],ALERT_BIT)?ep[ep.length-1]:null,R0=e?R[e[0]]:null;
+  const t0=R0?R0[0]:A.streak>1?A.ts-(A.streak-1)*600:A.ts,ti0=R0?R0[1]:A.t_in,ev=A&&A.ts>=t0?A:null;
+  const why=ev&&ev.pred!=null?`Às ${hh(ev.ts)} o modelo previu ${Tc(ev.pred)} para ${ev.target_ts!=null?hh(ev.target_ts):hh(ev.ts+H)}, acima do limite de ${thr} °C. A medida era ${Tc(ev.t_in)}.`
+   :ti0==null?`Sensor interno sem leitura no disparo: o alerta usa a T interna estimada pelo sensor externo (sensor virtual).`
+   :ti0>=thr?`A T interna medida chegou a ${Tc(ti0)} (limite de ${thr} °C).`
+   :`O modelo previu T interna de ${thr} °C ou mais para ${hh(t0+H)}, ${M.HORIZON_MIN} min depois do disparo. A medida no disparo era ${Tc(ti0)}.`;
+  const fc=ev&&ev.pred!=null?it('Temperatura prevista',Tc(ev.pred))+it('Para',ev.target_ts!=null?hh(ev.target_ts):hh(ev.ts+H))
+   :ti0!=null&&ti0<thr?it('Calor previsto para',hh(t0+H)):it('Limite do alerta',thr+' °C');
   return['on',`<div class="mlh">${ico('alert')}<b>Alerta de calor</b></div>
   <div class="mlw"><b>Motivo:</b> ${why}</div>
-  <div class="mlg">${it('Ativo desde',fmt(t0,FF))}${it('Tempo em alerta',dur(L[0]-t0))}${ti0!=null&&ti0<M.T_ON?it('Calor previsto para',hh(t0+H)):it('Limiar do alerta',M.T_ON+' °C')}${it('T interna agora',Tc(L[1]))}${it('T externa agora',Tc(L[3]))}</div>
+  <div class="mlg">${it('Ativo desde',fmt(t0,FF))}${it('Tempo em alerta',dur(L[0]-t0))}${fc}${it('T interna agora',Tc(L[1]))}${it('T externa agora',Tc(L[3]))}</div>
   <div class="mla">Ação: ligar a nebulização por ${M.MIST_MIN} min e anotar o horário de início e de fim.</div>${old?`
   <div class="mln">${old}</div>`:''}`]}
  const h=hm(NOW())/60,inWin=h>=M.WINDOW_H[0]&&h<M.WINDOW_H[1],e=ep.length?ep[ep.length-1]:null;
- const lastTxt=!e?'Nenhum desde '+fmt(D.start,{day:'2-digit',month:'2-digit'}):fmt(R[e[0]][0],FF)+(e[1]+1<n?' a '+hh(R[e[1]+1][0])+' ('+dur(R[e[1]+1][0]-R[e[0]][0])+')':'');
- const today=ep.filter(([i])=>dayOf(R[i][0])==TD).length;
+ let lastTxt=!e?'Nenhum desde '+fmt(D.start,{day:'2-digit',month:'2-digit'}):fmt(R[e[0]][0],FF)+(e[1]+1<n?' a '+hh(R[e[1]+1][0])+' ('+dur(R[e[1]+1][0]-R[e[0]][0])+')':'');
+ if(A&&(!e||A.ts>R[e[1]][0]))lastTxt=fmt(A.ts,FF)+(A.pred!=null?' · previsão '+Tc(A.pred):'');
+ const today=ep.filter(([i])=>dayOf(R[i][0])==TD).length||(A&&dayOf(A.ts)==TD?1:0);
  return['off',`<div class="mlh">${ico('chk')}<b>Sem alerta de calor</b></div>
- <div class="mlw">${inWin?`A cada ciclo de 10 min o modelo prevê a T interna de daqui a ${M.HORIZON_MIN} min e avisa se ela (ou a medida) chegar a ${M.T_ON} °C.`:`Fora da janela de decisão (${M.WINDOW_H[0]}h às ${M.WINDOW_H[1]}h): o modelo volta a prever às ${M.WINDOW_H[0]}h.`}</div>
- <div class="mlg">${it('T interna agora',Tc(L[1]))}${it('Limiar do alerta',M.T_ON+' °C')}${it('Alertas hoje',today)}${it('Último alerta',lastTxt)}</div>${old?`
+ <div class="mlw">${inWin?`A cada ciclo de 10 min o modelo prevê a T interna de daqui a ${M.HORIZON_MIN} min e avisa se ela (ou a medida) chegar a ${thr} °C.`:`Fora da janela de decisão (${M.WINDOW_H[0]}h às ${M.WINDOW_H[1]}h): o modelo volta a prever às ${M.WINDOW_H[0]}h.`}</div>
+ <div class="mlg">${it('T interna agora',Tc(L[1]))}${it('Limite do alerta',thr+' °C')}${it('Alertas hoje',today)}${it('Último alerta',lastTxt)}</div>${old?`
  <div class="mln">${old}</div>`:''}`]}
 
 // Estados do nó (doc. de nuvem, seção 8.2): primeiro a central, depois o nó.
