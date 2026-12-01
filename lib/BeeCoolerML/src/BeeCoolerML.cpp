@@ -50,17 +50,54 @@ bool outsideValid(int16_t t_out_c, uint16_t rh_out_c) {
 }
 
 void step(State& state, uint32_t ts_utc, bool rtc_valid, int16_t t_in_c, uint16_t rh_in_c,
-          int16_t t_out_c, uint16_t rh_out_c, int utc_offset_h, Result& out) {
+          int16_t t_out_c, uint16_t rh_out_c, int utc_offset_h, const AlertConfig& cfg,
+          Result& out) {
   stepFloat(state, ts_utc, rtc_valid, t_in_c / 100.0f, insideValid(t_in_c, rh_in_c), rh_in_c / 100.0f,
-            t_out_c / 100.0f, rh_out_c / 100.0f, outsideValid(t_out_c, rh_out_c), utc_offset_h, out);
+            t_out_c / 100.0f, rh_out_c / 100.0f, outsideValid(t_out_c, rh_out_c), utc_offset_h, cfg,
+            out);
+}
+
+namespace {
+
+void clearAlert(State& state) {
+  state.streak = 0;
+  state.in_episode = 0;
+}
+
+}  // namespace
+
+// Alerta: a previsao valida passa do limite de conforto e ainda esta acima da
+// T_in atual (aquecimento). Confirmado depois de `confirm_steps` registros
+// seguidos; um registro sem a condicao volta a contagem a zero. Uma subida gera
+// um alerta; com realert_min > 0, outro sai se a condicao durar esse tempo.
+void applyAlertRule(State& state, uint32_t ts, const AlertConfig& cfg, Result& out) {
+  out.alert = false;
+  out.above = out.model_ok && out.t_pred >= cfg.comfort_max_c && out.t_pred > out.t_in_used;
+  if (!out.above) {
+    clearAlert(state);
+    out.streak = 0;
+    return;
+  }
+  if (state.streak < 255) ++state.streak;
+  out.streak = state.streak;
+  const uint8_t confirm = cfg.confirm_steps > 0 ? cfg.confirm_steps : 1;
+  if (state.streak < confirm) return;
+  const bool repeat = state.in_episode && cfg.realert_min > 0 && state.last_alert_ts != 0 &&
+                      ts - state.last_alert_ts >= static_cast<uint32_t>(cfg.realert_min) * 60U;
+  if (!state.in_episode || repeat) {
+    out.alert = true;
+    state.in_episode = 1;
+    state.last_alert_ts = ts;
+  }
 }
 
 void stepFloat(State& state, uint32_t ts_utc, bool rtc_valid, float t_in, bool in_ok, float rh_in,
-               float t_out, float rh_out, bool out_ok, int utc_offset_h, Result& out) {
+               float t_out, float rh_out, bool out_ok, int utc_offset_h, const AlertConfig& cfg,
+               Result& out) {
   bcml_state_t* s = raw(state);
-  const bool was_on = s->pump_on != 0;
-  out.pump = false;
-  out.changed = false;
+  out.above = false;
+  out.alert = false;
+  out.streak = 0;
   out.model_ok = false;
   out.t_in_used = in_ok ? t_in : NAN;
   out.t_pred = out.t_in_used;
@@ -68,13 +105,15 @@ void stepFloat(State& state, uint32_t ts_utc, bool rtc_valid, float t_in, bool i
   out.hour_local = NAN;
 
   if (!rtc_valid) {  // sem hora local nao ha janela diurna nem EMA confiavel
-    s->pump_on = 0;
+    clearAlert(state);
     out.reason = kNoClock;
-    out.changed = was_on;
     return;
   }
   // Lacuna longa (ou relogio que voltou): recomeca como um segmento novo.
-  if (s->ts != 0 && (ts_utc <= s->ts || ts_utc - s->ts > kSegmentGapS)) bcml_reset(s);
+  if (s->ts != 0 && (ts_utc <= s->ts || ts_utc - s->ts > kSegmentGapS)) {
+    bcml_reset(s);
+    clearAlert(state);
+  }
 
   const float hour = localHour(ts_utc, utc_offset_h);
   out.hour_local = hour;
@@ -92,21 +131,16 @@ void stepFloat(State& state, uint32_t ts_utc, bool rtc_valid, float t_in, bool i
       f.t_in = out.t_virtual;
       out.t_in_used = out.t_virtual;
     }
-    out.model_ok = in_ok && f.age_min >= BCML_WARMUP_MIN;  // a previsao foi treinada com T_in medida
-    if (inDay(hour) && out.model_ok) out.t_pred = bcml_forecast(&f, BEE_TINYML_INT8);
-    else out.t_pred = out.t_in_used;
-    out.reason = !in_ok ? kInVirtual : !inDay(hour) ? kNight : out.model_ok ? kOk : kWarmup;
-  } else if (in_ok) {
-    out.reason = inDay(hour) ? kOutInvalid : kNight;
+    // A previsao foi treinada com T_in medida e EMAs convergidas, so de dia.
+    out.model_ok = in_ok && f.age_min >= BCML_WARMUP_MIN && inDay(hour);
+    if (out.model_ok) out.t_pred = bcml_forecast(&f, BEE_TINYML_INT8);
+    out.reason = !in_ok ? kInVirtual : !inDay(hour) ? kNight
+                 : f.age_min >= BCML_WARMUP_MIN ? kOk : kWarmup;
   } else {
-    s->pump_on = 0;
-    out.reason = kNoSensor;
-    out.changed = was_on;
-    return;
+    out.reason = !in_ok ? kNoSensor : inDay(hour) ? kOutInvalid : kNight;
   }
 
-  out.pump = bcml_decide(s, ts_utc, hour, out.t_in_used, out.t_pred, out.model_ok) != 0;
-  out.changed = out.pump != was_on;
+  applyAlertRule(state, ts_utc, cfg, out);
 }
 
 int horizonMinutes() { return BCML_HORIZON_MIN; }

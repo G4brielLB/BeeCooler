@@ -118,9 +118,6 @@ typedef struct {
   uint32_t tsh[4];
   uint8_t n;            /* amostras no histórico (até 4) */
   uint32_t age_s;
-  /* camada de decisão */
-  uint8_t pump_on;
-  uint32_t pump_since;
 } bcml_state_t;
 
 static void bcml_reset(bcml_state_t *s) { memset(s, 0, sizeof(*s)); }
@@ -182,21 +179,6 @@ static float bcml_virtual_tin(const bcml_feat_t *f, int use_int8) {
   return bcml_mlp(x, VS_MU, VS_SD, VS_N_LAYERS, VS_DIMS, VS_W, VS_WQ, VS_WS, VS_B, use_int8);
 }
 
-/* Camada de decisão (regras de segurança). Devolve 1 = nebulizar.
-   Sem modelo confiável (aquecimento das EMAs), usa só a T_in medida. */
-static uint8_t bcml_decide(bcml_state_t *s, uint32_t ts, float hour_local, float t_in, float t_pred, int model_ok) {
-  float drive = (model_ok && t_pred > t_in) ? t_pred : t_in;
-  float held = s->pump_since ? (float)(ts - s->pump_since) / 60.0f : 1e9f;
-  if (hour_local < BCML_DAY_H0 || hour_local >= BCML_DAY_H1) {
-    if (s->pump_on) { s->pump_on = 0; s->pump_since = ts; }
-  } else if (!s->pump_on && drive >= BCML_T_ON && held >= BCML_MIN_OFF_MIN) {
-    s->pump_on = 1; s->pump_since = ts;
-  } else if (s->pump_on && drive <= BCML_T_OFF && held >= BCML_MIN_ON_MIN) {
-    s->pump_on = 0; s->pump_since = ts;
-  }
-  return s->pump_on;
-}
-
 #endif /* BEECOOLER_TINYML_H */
 """
 
@@ -210,30 +192,29 @@ int main(int argc, char **argv) {
   FILE *fp = fopen(argc > 1 ? argv[1] : "test_vectors.csv", "r");
   char line[512];
   bcml_state_t st; bcml_feat_t f;
-  long seg_prev = -999, n = 0, n_bad = 0, n_pump_bad = 0;
+  long seg_prev = -999, n = 0, n_bad = 0;
   double max_fc = 0, max_vs = 0, max_fc_q = 0;
   if (!fp) { printf("sem arquivo\n"); return 2; }
   fgets(line, sizeof line, fp); /* cabeçalho */
   bcml_reset(&st);
   while (fgets(line, sizeof line, fp)) {
     long seg; unsigned long ts; float tin, rhin, tout, rhout, hour, e_fc, e_vs, e_fc_q; int e_pump;
-    float pfc, pvs, pq; uint8_t pump; double d;
+    float pfc, pvs, pq; double d;
     if (sscanf(line, "%ld,%lu,%f,%f,%f,%f,%f,%f,%f,%f,%d", &seg, &ts, &tin, &rhin, &tout, &rhout, &hour,
                &e_fc, &e_vs, &e_fc_q, &e_pump) != 11) continue;
     if (seg != seg_prev) { bcml_reset(&st); seg_prev = seg; }
     bcml_update(&st, (uint32_t)ts, tin, rhin, tout, rhout, hour, &f);
     pfc = bcml_forecast(&f, 0); pvs = bcml_virtual_tin(&f, 0); pq = bcml_forecast(&f, 1);
-    pump = bcml_decide(&st, (uint32_t)ts, hour, tin, pfc, f.age_min >= BCML_WARMUP_MIN);
     d = fabs(pfc - e_fc); if (d > max_fc) max_fc = d;
     d = fabs(pvs - e_vs); if (d > max_vs) max_vs = d;
     d = fabs(pq - e_fc_q); if (d > max_fc_q) max_fc_q = d;
     if (fabs(pfc - e_fc) > 1e-3 || fabs(pvs - e_vs) > 1e-3) n_bad++;
-    if (pump != e_pump) n_pump_bad++;
     n++;
   }
-  printf("amostras=%ld  max|dif| previsao=%.2e  sensor_virtual=%.2e  previsao_int8=%.2e  divergencias=%ld  bomba_divergente=%ld\n",
-         n, max_fc, max_vs, max_fc_q, n_bad, n_pump_bad);
-  return (n_bad == 0 && n_pump_bad == 0) ? 0 : 1;
+  printf("amostras=%ld  max|dif| previsao=%.2e  sensor_virtual=%.2e  previsao_int8=%.2e  divergencias=%ld\n",
+         n, max_fc, max_vs, max_fc_q, n_bad);
+  (void)e_pump;
+  return n_bad == 0 ? 0 : 1;
 }
 """
 
@@ -292,13 +273,12 @@ def export_all(X: pd.DataFrame, cfg, out: Path, res: dict) -> dict:
     lab = cfg.LABEL
     hdr = ("/* Gerado por BeeCooler/analysis/ml/run_all.py — NÃO EDITAR À MÃO.\n"
            " * Treino: dados de campo N01 (tiúba, quintal), registros utilizáveis após QC.\n"
-           " * Limiares 🟡 provisórios (config.LABEL). */\n"
+           " * O alerta (limite de conforto) fica em BeeCoolerML.cpp, fora deste arquivo. */\n"
            "#ifndef BEECOOLER_TINYML_H\n#define BEECOOLER_TINYML_H\n#include <stdint.h>\n#include <string.h>\n#include <math.h>\n\n")
     hdr += f"#define BCML_N_TAUS {len(taus)}\nstatic const float BCML_TAUS_MIN[BCML_N_TAUS] = {{{', '.join(f'{t}.0f' for t in taus)}}};\n"
     hdr += f"#define BCML_IDX_EMA60 {taus.index(60)}\n#define BCML_IDX_EMA240 {taus.index(240)}\n"
     hdr += f"#define BCML_HORIZON_MIN {cfg.HORIZON_MIN}\n#define BCML_WARMUP_MIN {cfg.WARMUP_MIN}.0f\n"
-    hdr += (f"#define BCML_T_ON {lab['t_on']}f\n#define BCML_T_OFF {lab['t_off']}f\n#define BCML_MIN_ON_MIN {lab['min_on_min']}.0f\n"
-            f"#define BCML_MIN_OFF_MIN {lab['min_off_min']}.0f\n#define BCML_DAY_H0 {lab['day_window_h'][0]}.0f\n#define BCML_DAY_H1 {lab['day_window_h'][1]}.0f\n\n")
+    hdr += f"#define BCML_DAY_H0 {lab['day_window_h'][0]}.0f\n#define BCML_DAY_H1 {lab['day_window_h'][1]}.0f\n\n"
     s_fc, qf, sf = _emit_net("FC", nf, FC_FEATURES, kinds["FC"])
     s_vs, qv, sv = _emit_net("VS", nv, VS_FEATURES, kinds["VS"])
     hdr += s_fc + s_vs + HEADER_TAIL

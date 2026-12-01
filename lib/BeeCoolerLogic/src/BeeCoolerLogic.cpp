@@ -120,6 +120,41 @@ LevelParams levelParams(uint8_t level, uint32_t divisor) {
   return p;
 }
 
+namespace {
+int64_t localSeconds(uint32_t utc, int utc_offset_h) {
+  return static_cast<int64_t>(utc) + static_cast<int64_t>(utc_offset_h) * 3600;
+}
+}  // namespace
+
+uint8_t localHour(uint32_t utc, int utc_offset_h) {
+  int64_t s = localSeconds(utc, utc_offset_h) % 86400;
+  if (s < 0) s += 86400;
+  return static_cast<uint8_t>(s / 3600);
+}
+
+bool isNightSlot(uint32_t slot_utc, int utc_offset_h, const NightSchedule& night) {
+  const uint8_t h = localHour(slot_utc, utc_offset_h);
+  if (night.start_h == night.end_h) return false;
+  if (night.start_h > night.end_h) return h >= night.start_h || h < night.end_h;  // wraps midnight
+  return h >= night.start_h && h < night.end_h;
+}
+
+LevelParams nightParams(LevelParams day, const NightSchedule& night, uint32_t divisor) {
+  if (divisor == 0U) divisor = 1U;
+  const uint32_t cycle = night.cycle_period_s / divisor;
+  const uint32_t lora = night.lora_period_s / divisor;
+  if (cycle > day.cycle_period_s) day.cycle_period_s = cycle;
+  if (day.lora_period_s != 0U && lora > day.lora_period_s) day.lora_period_s = lora;
+  return day;
+}
+
+bool isLocalLoraSlot(uint32_t slot_utc, uint32_t lora_period_s, int utc_offset_h) {
+  if (lora_period_s == 0U) return false;
+  int64_t r = localSeconds(slot_utc, utc_offset_h) % static_cast<int64_t>(lora_period_s);
+  if (r < 0) r += lora_period_s;
+  return r == 0;
+}
+
 bool powerUpdate(PowerState& s, uint16_t vbat_mv,
                  const PowerThresholds& t) {
   uint8_t candidate = s.level;

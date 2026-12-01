@@ -101,15 +101,44 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 #define BEE_POWER_POLICY 0  // politica por niveis (so com o circuito)
 #endif
 #ifndef BEE_TINYML
-#define BEE_TINYML 0  // 1 = variante sensor_ml (TinyML de dia, decisao da nebulizacao)
+#define BEE_TINYML 0  // 1 = variante sensor_ml (TinyML de dia, alerta de nebulizacao)
 #endif
 #ifndef BEE_TINYML_UTC_OFFSET_H
 #define BEE_TINYML_UTC_OFFSET_H (-3)  // hora local do apiario (o DS1302 guarda UTC)
 #endif
+// Alerta do TinyML (experimental 🟡): limite superior de conforto termico, quantos
+// registros seguidos com a previsao acima dele confirmam o alerta, e depois de
+// quantos minutos com a condicao mantida sai um novo alerta (0 = um por subida).
+#ifndef BEE_ALERT_COMFORT_MAX_C
+#define BEE_ALERT_COMFORT_MAX_C 35.0f
+#endif
+#ifndef BEE_ALERT_CONFIRM_STEPS
+#define BEE_ALERT_CONFIRM_STEPS 2
+#endif
+#ifndef BEE_ALERT_REALERT_MIN
+#define BEE_ALERT_REALERT_MIN 60
+#endif
+// Agenda noturna (hora local): ciclo de 30 min e LoRa so as 18h, 0h e 6h.
+#ifndef BEE_NIGHT_SCHEDULE
+#define BEE_NIGHT_SCHEDULE 0
+#endif
+#ifndef BEE_NIGHT_START_H
+#define BEE_NIGHT_START_H 18
+#endif
+#ifndef BEE_NIGHT_END_H
+#define BEE_NIGHT_END_H 6
+#endif
+#ifndef BEE_NIGHT_CYCLE_S
+#define BEE_NIGHT_CYCLE_S 1800
+#endif
+#ifndef BEE_NIGHT_LORA_S
+#define BEE_NIGHT_LORA_S 21600
+#endif
 
 namespace prod {
 
-constexpr uint16_t kFirmwareVersion = 0x0110;  // 1.1: producao (HELLO/STATUS)
+// 1.1: producao; 1.2: sensor_ml com alerta por previsao (HELLO/STATUS)
+constexpr uint16_t kFirmwareVersion = BEE_TINYML ? 0x0120 : 0x0110;
 constexpr uint8_t kNodeId = BEE_NODE_ID;
 
 // Radio [R 8.2 passo 2; Tabela 11]
@@ -134,8 +163,18 @@ constexpr uint8_t kRecheckAfterFailedSessions = 3U;
 constexpr bool kVbatCircuit = BEE_VBAT_CIRCUIT != 0;
 constexpr bool kPowerPolicy = kVbatCircuit && BEE_POWER_POLICY != 0;
 
+// Hora local (TinyML e agenda noturna; o DS1302 guarda UTC)
+constexpr int kLocalUtcOffsetH = BEE_TINYML_UTC_OFFSET_H;
+
 // TinyML (variante sensor_ml; docs/tinyml_pipeline_v0.md)
-constexpr int kTinyMlUtcOffsetH = BEE_TINYML_UTC_OFFSET_H;
+constexpr float kAlertComfortMaxC = BEE_ALERT_COMFORT_MAX_C;
+constexpr uint8_t kAlertConfirmSteps = BEE_ALERT_CONFIRM_STEPS;
+constexpr uint16_t kAlertRealertMin = BEE_ALERT_REALERT_MIN;
+
+// Agenda noturna
+constexpr bool kNightScheduleEnabled = BEE_NIGHT_SCHEDULE != 0;
+constexpr BeeCoolerLogic::NightSchedule kNight = {BEE_NIGHT_START_H, BEE_NIGHT_END_H,
+                                                  BEE_NIGHT_CYCLE_S, BEE_NIGHT_LORA_S};
 
 // Relogio [R Tabela 12]
 constexpr uint32_t kClockMaxAheadS = 10U * 366U * 24U * 3600U;
@@ -148,6 +187,8 @@ constexpr uint32_t kConsoleIdleMs = 5U * 60U * 1000U;
 static_assert(kNodeId >= 1 && kNodeId <= 8,
               "BEE_NODE_ID 1..8: o slot (20 s + 30 s por no) cabe no ciclo e no watchdog");
 static_assert(kLevel >= 0 && kLevel <= 7, "BEE_LORA_LEVEL 0..7");
+static_assert(kAlertConfirmSteps >= 1, "BEE_ALERT_CONFIRM_STEPS >= 1");
+static_assert(BEE_NIGHT_START_H < 24 && BEE_NIGHT_END_H < 24, "hora da agenda noturna 0..23");
 
 }  // namespace prod
 
@@ -190,9 +231,18 @@ struct NodeState {
 constexpr uint32_t kNodeStateMagic = 0xBEE0C003U;
 RTC_DATA_ATTR NodeState gState;
 #if BEE_TINYML
-// Estado do TinyML (EMAs, historico curto, bomba) na RTC: zera no cold boot,
-// como no treino, em que cada segmento recomeca do zero (D32).
+// Estado do TinyML (EMAs, historico curto, contagem do alerta) na RTC: zera no
+// cold boot, como no treino, em que cada segmento recomeca do zero (D32).
 RTC_DATA_ATTR BeeCoolerML::State gMl;
+
+// Alerta confirmado ainda nao confirmado pela central (ACK do EVENT). Vai na
+// proxima sessao; perde o sentido quando passa a hora prevista (ts + horizonte).
+struct PendingAlert {
+  uint8_t valid;
+  uint32_t seq;
+  BeeCoolerLink::HeatAlert alert;
+};
+RTC_DATA_ATTR PendingAlert gAlert;
 #endif
 
 // Sobrevive a resets por software, panic e watchdog (nao a falta de energia).
@@ -607,6 +657,7 @@ struct SessionResult {
   uint32_t max_rtt_us;
   uint32_t retransmissions;
   bool clock_adjusted;
+  bool alert_sent;  // EVENT do alerta confirmado pela central
 };
 
 // Fora da pilha: a sessao inteira usa estes dois buffers.
@@ -712,8 +763,30 @@ bool sendHello(uint8_t reset_reason, bool rtc_valid) {
   return ok;
 }
 
-// STATUS -> ACK -> DATA de acked_up_to+1, mais antigo primeiro, <= 36 quadros.
-// Um quadro que esgota as tentativas aborta a sessao; os dados ficam no ring.
+#if BEE_TINYML
+// EVENT do alerta pendente. Sem ACK o alerta continua pendente para a proxima
+// sessao, mas a sessao segue com o DATA (uma central sem suporte a EVENT nao
+// pode travar o backlog).
+bool sendPendingAlert(SessionResult& result, uint32_t timeout_ms) {
+  if (!gAlert.valid) return false;
+  size_t size = 0;
+  const uint16_t frame_seq = gState.frame_seq;
+  encodeHeatAlert(makeHeader(FrameType::kEvent, gAlert.seq, 0), gAlert.alert, gFrame,
+                  sizeof(gFrame), size);
+  Ack ack = {};
+  const bool ok = exchange(size, frame_seq, ack, &result, false,
+                           static_cast<uint8_t>(kMaxAttempts), timeout_ms, nullptr);
+  ++gState.frame_seq;
+  Serial.printf("[alerta] EVENT seq=%lu %s\n", static_cast<unsigned long>(gAlert.seq),
+                ok ? "ACK" : "sem ACK (fica pendente)");
+  if (ok) gAlert.valid = 0;
+  return ok;
+}
+#endif
+
+// STATUS -> ACK -> [EVENT do alerta] -> DATA de acked_up_to+1, mais antigo
+// primeiro, <= 36 quadros. Um DATA que esgota as tentativas aborta a sessao;
+// os dados ficam no ring.
 SessionResult runSession(const RecordV1& latest, bool status_only, uint8_t reset_reason) {
   SessionResult result = {};
   gClockAdjusted = false;
@@ -730,7 +803,7 @@ SessionResult runSession(const RecordV1& latest, bool status_only, uint8_t reset
     s.record = latest;
     s.backlog = static_cast<uint16_t>(
         min<uint32_t>(0xFFFF, gState.last_seq - min(gState.confirmed_seq, gState.last_seq)));
-    s.sd_free_mb = gState.sd_free_mb;
+    s.sd_free_mb = kSdEnabled ? gState.sd_free_mb : kInvalidU16;  // sem SD: "nao medido"
     s.sd_errors = gState.sd_errors;
     s.reset_reason = reset_reason;
     s.rssi = gState.last_ack_rssi;
@@ -757,6 +830,10 @@ SessionResult runSession(const RecordV1& latest, bool status_only, uint8_t reset
     gState.failed_sessions = 0;
     applyEpoch(ack.epoch);
   }
+
+#if BEE_TINYML
+  result.alert_sent = sendPendingAlert(result, timeout_ms);
+#endif
 
   bool aborted = false;
   if (!status_only) {
@@ -1113,30 +1190,61 @@ int16_t* allocateWindowBuffer(size_t samples) {
 }
 
 #if BEE_TINYML
-// Ponto de ligacao com o atuador (ESP32-C3 + bomba, ESP-NOW, Fase 2). O atuador
-// ainda nao existe: por enquanto a decisao so e registrada.
-void pumpCommand(bool on) { (void)on; }
-
 // Um passo do TinyML por registro: atualiza o estado, preve a T_in (de dia) e
-// decide o alerta de nebulizacao. Devolve true com o alerta ativo; `changed`
-// indica que ele acabou de ligar ou desligar.
-bool runTinyMl(const RecordV1& record, bool rtc_valid, uint32_t seq, RawSink* sink, bool& changed) {
+// aplica a regra do alerta (so pela previsao; ver BeeCoolerML.h). Nao ha
+// atuador: o alerta vai a API e a equipe nebuliza a mao.
+BeeCoolerML::Result runTinyMl(const RecordV1& record, bool rtc_valid, uint32_t seq, RawSink* sink) {
+  static const BeeCoolerML::AlertConfig cfg = {prod::kAlertComfortMaxC, prod::kAlertConfirmSteps,
+                                               prod::kAlertRealertMin};
   const uint32_t t0 = micros();
   BeeCoolerML::Result ml;
   BeeCoolerML::step(gMl, record.ts, rtc_valid, record.t_in, record.rh_in, record.t_out,
-                    record.rh_out, prod::kTinyMlUtcOffsetH, ml);
+                    record.rh_out, prod::kLocalUtcOffsetH, cfg, ml);
   const unsigned long dt_us = static_cast<unsigned long>(micros() - t0);
-  pumpCommand(ml.pump);
-  char line[176];
+  char line[192];
   snprintf(line, sizeof(line),
-           "ml seq=%lu motivo=%s alerta=%d%s t_in=%.2f prev%dmin=%.2f virtual=%.2f h=%.2f us=%lu",
-           static_cast<unsigned long>(seq), BeeCoolerML::reasonName(ml.reason), ml.pump ? 1 : 0,
-           ml.changed ? (ml.pump ? " (LIGOU)" : " (DESLIGOU)") : "",
-           ml.t_in_used, BeeCoolerML::horizonMinutes(), ml.t_pred, ml.t_virtual, ml.hour_local, dt_us);
+           "ml seq=%lu motivo=%s acima=%d seguidos=%u alerta=%d t_in=%.2f prev%dmin=%.2f "
+           "limite=%.1f virtual=%.2f h=%.2f us=%lu",
+           static_cast<unsigned long>(seq), BeeCoolerML::reasonName(ml.reason), ml.above ? 1 : 0,
+           ml.streak, ml.alert ? 1 : 0, ml.t_in_used, BeeCoolerML::horizonMinutes(), ml.t_pred,
+           cfg.comfort_max_c, ml.t_virtual, ml.hour_local, dt_us);
   Serial.printf("[%s]\n", line);
   if (sink->available()) sink->logEvent(line);
-  changed = ml.changed;
-  return ml.pump;
+  return ml;
+}
+
+int16_t toCentiC(float c) {
+  if (isnan(c)) return kInvalidI16;
+  return static_cast<int16_t>(lroundf(constrain(c, -300.0f, 300.0f) * 100.0f));
+}
+
+// Guarda o alerta confirmado para o EVENT. Um alerta novo substitui um antigo
+// ainda pendente (vale o mais recente).
+void queueAlert(const BeeCoolerML::Result& ml, const RecordV1& record, uint32_t seq) {
+  gAlert.valid = 1;
+  gAlert.seq = seq;
+  BeeCoolerLink::HeatAlert& a = gAlert.alert;
+  a.type = BeeCoolerLink::EventType::kHeatForecast;
+  a.horizon_min = static_cast<uint8_t>(BeeCoolerML::horizonMinutes());
+  a.ts = record.ts;
+  a.t_in = toCentiC(ml.t_in_used);
+  a.t_pred = toCentiC(ml.t_pred);
+  a.comfort_max = toCentiC(prod::kAlertComfortMaxC);
+  a.streak = ml.streak;
+  a.reason = ml.reason;
+  a.flags = record.flags;
+  Serial.printf("[alerta] previsao %.2f C em +%d min (limite %.1f C, %u registros seguidos)\n",
+                ml.t_pred, BeeCoolerML::horizonMinutes(), prod::kAlertComfortMaxC, ml.streak);
+}
+
+// O alerta pendente perde o sentido depois da hora prevista.
+void expireAlert(uint32_t slot, bool rtc_valid) {
+  if (!gAlert.valid || !rtc_valid) return;
+  const uint32_t target = gAlert.alert.ts + gAlert.alert.horizon_min * 60U / kTimeDivisor;
+  if (slot >= target) {
+    Serial.println("[alerta] EVENT pendente expirou sem ACK");
+    gAlert.valid = 0;
+  }
 }
 #endif
 
@@ -1168,6 +1276,7 @@ void runCycle() {
     gState.magic = kNodeStateMagic;
 #if BEE_TINYML
     BeeCoolerML::reset(gMl);
+    memset(&gAlert, 0, sizeof(gAlert));
 #endif
   }
 
@@ -1223,9 +1332,19 @@ void runCycle() {
   if (updatePowerLevel(vbat_mv)) {
     Serial.printf("[power] nivel %u (vbat=%u mV)\n", gState.power.level, vbat_mv);
   }
-  const LevelParams params = BeeCoolerLogic::levelParams(gState.power.level, kTimeDivisor);
+  LevelParams params = BeeCoolerLogic::levelParams(gState.power.level, kTimeDivisor);
 
+  // O slot sai do ciclo diurno; a noite usa multiplos dele (30 min = 3 x 10 min).
   const uint32_t slot = rtc_valid ? BeeCoolerLogic::nearestSlot(now, params.cycle_period_s) : 0;
+  // Agenda noturna: sem relogio valido nao ha hora local, fica a agenda diurna.
+  const bool night = prod::kNightScheduleEnabled && rtc_valid &&
+                     BeeCoolerLogic::isNightSlot(slot, prod::kLocalUtcOffsetH, prod::kNight);
+  if (night) {
+    params = BeeCoolerLogic::nightParams(params, prod::kNight, kTimeDivisor);
+    Serial.printf("[agenda] noite: ciclo %lu s, LoRa a cada %lu s (hora local)\n",
+                  static_cast<unsigned long>(params.cycle_period_s),
+                  static_cast<unsigned long>(params.lora_period_s));
+  }
   RecordV1 record;
   initInvalid(record);
   uint16_t flags = gState.pending_flags;
@@ -1364,14 +1483,18 @@ void runCycle() {
   feed();
 
 #if BEE_TINYML
-  // ---- TinyML: o alerta vai no bit kPumpRequest (chega a nuvem no registro
-  // canonico) e no events.log do microSD. A bomba e ligada a mao pela equipe.
-  bool ml_changed = false;
-  if (runTinyMl(record, rtc_valid, seq, sink, ml_changed)) flags |= kPumpRequest;
+  // ---- TinyML: o bit kPumpRequest (14) marca o registro em que a previsao
+  // ficou acima do limite; o alerta confirmado vai num EVENT na sessao LoRa.
+  const BeeCoolerML::Result ml = runTinyMl(record, rtc_valid, seq, sink);
+  if (ml.above) flags |= kPumpRequest;
 #endif
 
   // ---- Persistir antes de qualquer transmissao (RF-04)
   record.flags = flags;
+#if BEE_TINYML
+  expireAlert(slot, rtc_valid);
+  if (ml.alert) queueAlert(ml, record, seq);
+#endif
   bool stored = false;
   if (ring_ok && gRing.append(seq, record)) {
     gState.last_seq = seq;
@@ -1391,17 +1514,21 @@ void runCycle() {
   bool run_session = false;
   if (params.radio) {
     if (rtc_valid) {
-      run_session = BeeCoolerLogic::isLoraSlot(slot, params.lora_period_s) &&
-                    gState.last_lora_slot != slot;
+      // Com a agenda noturna, os slots de LoRa seguem a hora local (18h, 0h, 6h).
+      const bool lora_slot =
+          prod::kNightScheduleEnabled
+              ? BeeCoolerLogic::isLocalLoraSlot(slot, params.lora_period_s, prod::kLocalUtcOffsetH)
+              : BeeCoolerLogic::isLoraSlot(slot, params.lora_period_s);
+      run_session = lora_slot && gState.last_lora_slot != slot;
     } else {
       const uint32_t every = max<uint32_t>(1, params.lora_period_s / params.cycle_period_s);
       run_session = ++gState.cycles_since_lora >= every;
     }
   }
 #if BEE_TINYML
-  // Alerta ligou ou desligou: sessao imediata, para chegar a API sem esperar a
-  // sessao horaria (o registro deste ciclo, com o bit, ja esta no ring).
-  if (params.radio && ml_changed && !run_session) {
+  // Alerta pendente: sessao ja, sem esperar o slot (leva o EVENT e o backlog,
+  // ate este registro). Sem ACK, tenta de novo a cada ciclo ate a hora prevista.
+  if (params.radio && gAlert.valid && !run_session) {
     run_session = true;
     Serial.println("[lora] sessao antecipada pelo alerta do TinyML");
   }
@@ -1433,9 +1560,10 @@ void runCycle() {
 
     char line[160];
     snprintf(line, sizeof(line),
-             "lora status=%d done=%d frames=%u acked=%lu retx=%lu rtt_us=%lu..%lu "
+             "lora status=%d alerta=%d done=%d frames=%u acked=%lu retx=%lu rtt_us=%lu..%lu "
              "falhas=%u espera=%ums",
-             r.status_acked, r.completed, r.frames_sent, static_cast<unsigned long>(r.acked_up_to),
+             r.status_acked, r.alert_sent, r.completed, r.frames_sent,
+             static_cast<unsigned long>(r.acked_up_to),
              static_cast<unsigned long>(r.retransmissions),
              static_cast<unsigned long>(r.min_rtt_us), static_cast<unsigned long>(r.max_rtt_us),
              gState.failed_sessions, gState.ack_timeout_ms);

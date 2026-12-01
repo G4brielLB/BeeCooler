@@ -124,6 +124,31 @@ void test_status_hello_sizes_and_roundtrip() {
   TEST_ASSERT_EQUAL_UINT16(17, ho.boot_count);
 }
 
+void test_heat_alert_roundtrip() {
+  Header h = {FrameType::kData, 1, 7, 42, 1, 1234, 9};
+  HeatAlert a = {EventType::kHeatForecast, 60, 1795618800U, 3452, 3721, 3500, 2, 0, 0x4000};
+  uint8_t buf[kMaxFrameSize];
+  size_t n = 0;
+  TEST_ASSERT_EQUAL(Result::kOk, encodeHeatAlert(h, a, buf, sizeof(buf), n));
+  TEST_ASSERT_EQUAL_UINT32(kHeaderSize + kEventPayloadSize + kCrcSize, n);
+  Frame f;
+  TEST_ASSERT_EQUAL(Result::kOk, decodeFrame(buf, n, f));
+  TEST_ASSERT_EQUAL(FrameType::kEvent, f.header.type);
+  TEST_ASSERT_EQUAL_UINT32(1234, f.header.first_seq);
+  TEST_ASSERT_EQUAL_UINT8(0, f.header.n_rec);
+  HeatAlert o;
+  TEST_ASSERT_EQUAL(Result::kOk, decodeHeatAlert(f.payload, f.payload_length, o));
+  TEST_ASSERT_EQUAL_UINT8(60, o.horizon_min);
+  TEST_ASSERT_EQUAL_UINT32(1795618800U, o.ts);
+  TEST_ASSERT_EQUAL_INT16(3452, o.t_in);
+  TEST_ASSERT_EQUAL_INT16(3721, o.t_pred);
+  TEST_ASSERT_EQUAL_INT16(3500, o.comfort_max);
+  TEST_ASSERT_EQUAL_UINT8(2, o.streak);
+  TEST_ASSERT_EQUAL_UINT16(0x4000, o.flags);
+  uint8_t bad[kEventPayloadSize] = {0x7};
+  TEST_ASSERT_EQUAL(Result::kBadPayload, decodeHeatAlert(bad, sizeof(bad), o));
+}
+
 void test_ack_roundtrip() {
   Ack a = {1, 513, 123456, 1790186460U, 71, -9, 0};
   uint8_t buf[kMaxFrameSize];
@@ -218,6 +243,7 @@ int main(int, char**) {
   RUN_TEST(test_slot_roundtrip_and_corruption);
   RUN_TEST(test_data_roundtrip);
   RUN_TEST(test_status_hello_sizes_and_roundtrip);
+  RUN_TEST(test_heat_alert_roundtrip);
   RUN_TEST(test_ack_roundtrip);
   RUN_TEST(test_set_attempt_refreshes_crc);
   RUN_TEST(test_corrupted_crc_rejected);

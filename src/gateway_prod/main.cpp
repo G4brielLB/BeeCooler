@@ -239,7 +239,8 @@ bool saveCloudValue(const char* key, const String& value) {
 // As duas tarefas compartilham; toda chamada publica pega o mutex.
 // =============================================================================
 
-enum class QueueKind : uint8_t { kRecord = 1, kStatus = 2 };
+// kEvent: payload do EVENT (16 B, alerta do TinyML), enviado em sessions[].events.
+enum class QueueKind : uint8_t { kRecord = 1, kStatus = 2, kEvent = 3 };
 
 struct __attribute__((packed)) QueueItem {
   uint8_t kind;
@@ -249,9 +250,9 @@ struct __attribute__((packed)) QueueItem {
   uint8_t rssi;      // -dBm na central (0 = desconhecido)
   int8_t snr;
   uint16_t reserved;
-  uint32_t seq;      // registro: seu seq; STATUS: seq do registro embutido
+  uint32_t seq;      // registro: seu seq; STATUS/EVENT: seq do registro de referencia
   uint32_t rx_time;  // epoch NTP da central na recepcao (0 = NTP invalido)
-  uint8_t data[36];  // registro: 24 B; STATUS: 36 B
+  uint8_t data[36];  // registro: 24 B; STATUS: 36 B; EVENT: 16 B
 };
 static_assert(sizeof(QueueItem) == kQueueItemSize, "tamanho do item da fila");
 
@@ -622,6 +623,7 @@ bool buildTelemetry(const QueueItem* items, uint32_t n, String& body) {
     Run run;
     run.first_seq = 0;
     bool have_status = false;
+    JsonArray events;  // criado so se houver EVENT: corpo igual ao antigo sem alerta
     uint32_t last_seq = 0;
     for (uint32_t j = i; j < n; ++j) {
       const QueueItem& it = items[j];
@@ -635,6 +637,14 @@ bool buildTelemetry(const QueueItem* items, uint32_t n, String& body) {
         BeeCoolerLogic::base64Encode(it.data, 36, text, sizeof(text));
         s["status"] = text;  // o STATUS mais recente do lote prevalece
         have_status = true;
+      } else if (it.kind == static_cast<uint8_t>(QueueKind::kEvent)) {
+        if (events.isNull()) events = s["events"].to<JsonArray>();
+        char text[BeeCoolerLogic::base64EncodedSize(kEventPayloadSize) + 1];
+        BeeCoolerLogic::base64Encode(it.data, kEventPayloadSize, text, sizeof(text));
+        JsonObject e = events.add<JsonObject>();
+        e["seq"] = it.seq;
+        e["rx_time"] = it.rx_time;
+        e["data"] = text;
       } else {
         attempts.add(it.attempt);
         const bool contiguous = !run.bytes.empty() && it.seq == last_seq + 1;
@@ -782,6 +792,7 @@ struct Stats {
   uint32_t gap_frames;       // DATA alem de acked_up_to + 1: nao gravado
   uint32_t records_stored;
   uint32_t status_stored;
+  uint32_t events_stored;
   uint32_t hello_seen;
   uint32_t acks_sent;
   uint32_t persist_failures;
@@ -1020,8 +1031,31 @@ void handleFrame(const Frame& f, uint32_t decoded_us) {
         hello_valid = true;
       }
       break;
+    case FrameType::kEvent: {
+      HeatAlert alert;
+      if (decodeHeatAlert(f.payload, f.payload_length, alert) != Result::kOk) {
+        return;  // tipo de EVENT desconhecido: sem ACK
+      }
+      // Retransmissoes reusam frame_seq. A chave fica so na RAM: depois de um
+      // reboot da central um EVENT repetido chega a nuvem, que deduplica pelo ts.
+      static uint32_t last_event_key[256];
+      const uint32_t key = (static_cast<uint32_t>(f.header.boot_id) << 16) | f.header.frame_seq;
+      if (key != last_event_key[f.header.node_id]) {
+        QueueItem item = makeItem(QueueKind::kEvent, f, f.header.first_seq);
+        memcpy(item.data, f.payload, kEventPayloadSize);
+        persisted = store::appendItem(item);
+        if (persisted) {
+          last_event_key[f.header.node_id] = key;
+          ++gStats.events_stored;
+          Serial.printf("[alerta] node=%u seq=%lu previsao=%.2f C em +%u min (limite %.2f C)\n",
+                        f.header.node_id, static_cast<unsigned long>(f.header.first_seq),
+                        alert.t_pred / 100.0f, alert.horizon_min, alert.comfort_max / 100.0f);
+        }
+      }
+      break;
+    }
     default:
-      return;  // EVENT e da Fase 2; sem ACK
+      return;
   }
 
   node->last_boot_id = f.header.boot_id;
@@ -1174,10 +1208,11 @@ void show() {
                 ri.at_ok ? "ok" : "sem resposta", static_cast<unsigned long>(ri.uart_baud), ri.level,
                 kLevel, ri.channel, ri.switch_mode, ri.pin_control ? "LOW" : "entradas",
                 gRadioWritesAllowed ? "permitidas" : "bloqueadas neste boot");
-  Serial.printf("radio: frames=%lu stored=%lu status=%lu dup=%lu gaps=%lu crc=%lu acks=%lu "
-                "hello=%lu persist_fail=%lu node_writes=%lu max_handle_us=%lu\n",
+  Serial.printf("radio: frames=%lu stored=%lu status=%lu events=%lu dup=%lu gaps=%lu crc=%lu "
+                "acks=%lu hello=%lu persist_fail=%lu node_writes=%lu max_handle_us=%lu\n",
                 static_cast<unsigned long>(r.frames_ok), static_cast<unsigned long>(r.records_stored),
                 static_cast<unsigned long>(r.status_stored),
+                static_cast<unsigned long>(r.events_stored),
                 static_cast<unsigned long>(r.duplicate_records),
                 static_cast<unsigned long>(r.gap_frames), static_cast<unsigned long>(r.crc_failures),
                 static_cast<unsigned long>(r.acks_sent), static_cast<unsigned long>(r.hello_seen),
