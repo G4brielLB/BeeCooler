@@ -11,15 +11,18 @@ python3 -m http.server 8000
 ```
 
 - `http://localhost:8000/?mock`: demonstração com os 49 registros do teste LoRa de 05/10/2026, sem API.
-- `http://localhost:8000/?mock&alerta`: a mesma demonstração com o alerta do TinyML ligado nas 6 últimas leituras.
-- `http://localhost:8000/?mock&alerta=fim`: alerta já encerrado, para ver o card sem alerta com o "último alerta".
+- `http://localhost:8000/?mock&alerta`: a mesma demonstração com o alerta do TinyML (bit 14 nas 6 últimas leituras e `last_alert`).
+- `?mock&alerta=bit`: alerta só pelo bit 14, como na Lambda antiga, sem o valor previsto.
+- `?mock&alerta=obs`: previsão acima do limite em 1 registro, ainda sem confirmar (card âmbar).
+- `?mock&calor`: T interna medida acima de 34 °C (card âmbar "Temperatura interna elevada").
+- `?mock&alerta=fim`: alerta já encerrado, para ver o card sem alerta com o "último alerta".
 - `http://localhost:8000/`: dados reais da API configurada em `js/config.js` (a API precisa liberar CORS para a origem).
 - `#sistema` no fim da URL abre direto a aba Sistema.
 
 ## Tela
 
 1. **Cabeçalho:** marca, horário do último dado e da última consulta.
-2. **Card do alerta de calor (TinyML):** sempre visível, acima das abas. Vermelho enquanto a leitura mais recente tiver o bit 14 das flags (`kPumpRequest`, firmware `sensor_ml`), com o motivo, o início, o tempo em alerta, o horário previsto do calor e a ação de campo. Verde quando não há alerta, com o último alerta registrado.
+2. **Card do alerta de calor (TinyML):** sempre visível, acima das abas. Vermelho com alerta (motivo, previsão, hora prevista e ação de campo); âmbar com T interna medida acima do limite ou previsão acima do limite ainda sem confirmar; verde sem alerta, com o último alerta registrado.
 3. **Abas** Telemetria e Sistema, **período** (Último dia, Última semana, Último mês, Personalizado) e **horário** (Dia todo ou Horário personalizado, com "Das" e "Às").
 4. **Telemetria:** cards Interno, Externo e Diferença (último valor e média do período) e as abas Comparação, Interno, Externo e Vibração.
 5. **Sistema:** enlace LoRa, energia, saúde do nó (flags) e central.
@@ -37,17 +40,14 @@ python3 -m http.server 8000
 
 ## Alerta do TinyML
 
-O card usa duas fontes:
+Regra do firmware `sensor_ml` (commit `b68d924`, branch `feat/s3-firmware`): a previsão da T interna de +60 min passa do limite de conforto (34 °C) e fica acima da T interna atual em 2 registros seguidos. Um alerta por subida, repetido a cada 2 h se a condição continuar. O card usa duas fontes:
 
-- **`last_alert` do `GET /v1/nodes/{id}/status`** (extensão do `POST /v1/telemetry` com o campo `events`, em desenvolvimento numa branch à parte): traz a hora do registro, a T_in, a previsão, a hora prevista (`target_ts`), o limite e quantos registros seguidos. Com ele, o motivo vira "às 10h40 o modelo previu 37,2 °C para 11h40, acima do limite de 36 °C". Os nomes dos campos são lidos de forma tolerante em `js/api.js` (marcados com CONFERIR) até a Lambda ser publicada.
-- **Bit 14 das flags** de cada registro. Sem `last_alert`, o card deduz o motivo do registro em que o alerta ligou:
+- **`last_alert` do `GET /v1/nodes/{id}/status`**: o frame `EVENT` do nó, levado em `sessions[].events` do `POST /v1/telemetry` e gravado pela Lambda de ingestão (`cloud/ingest/record.py`, `decode_heat_alert`). Campos: `ts`, `target_ts`, `horizon_min`, `t_in`, `t_pred`, `comfort_max`, `streak`, `ml_reason`. Com ele, o motivo vira "às 10:40 o modelo previu 35,6 °C para 11:40, acima do limite de conforto de 34 °C".
+- **Bit 14 das flags** de cada registro: marca a previsão acima do limite, mesmo sem confirmar. Sem `last_alert` (Lambdas ainda não atualizadas na AWS), o card mostra o alerta quando 2 registros seguidos têm o bit, sem o valor previsto.
 
-- T interna medida ≥ 36 °C: disparo pela medida.
-- T interna abaixo de 36 °C: disparo pela previsão de +60 min (o card mostra o horário previsto, disparo + 60 min).
-- T interna ausente: o alerta usou o sensor virtual.
+A "T interna elevada" (medida acima do limite) é calculada pelo painel. Os parâmetros ficam em `js/config.js` (`ML`) e acompanham as flags `BEE_ALERT_*` do env `sensor_ml` no `platformio.ini`; o limite do `last_alert` (`comfort_max`) tem prioridade sobre o da configuração.
 
-Os parâmetros (`T_ON`, `T_OFF`, `HORIZON_MIN`, `WINDOW_H`, `MIST_MIN`) ficam em `js/config.js` e precisam acompanhar
-`analysis/ml/config.py` e `docs/tinyml_guia_uso.md`. Com o firmware `sensor_prod`, que não liga o bit 14, o card fica sempre em "Sem alerta".
+A agenda noturna do `sensor_ml` (sessões LoRa só às 18h, 0h e 6h) está em `NIGHT`, em `js/config.js`: o aviso de nó silencioso espera a próxima sessão prevista em vez de 70 min fixos.
 
 ## Publicar na AWS (S3)
 

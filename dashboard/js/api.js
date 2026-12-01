@@ -39,18 +39,20 @@ const API = (() => {
     return [1, 2, 3, 4].map(i => num(h[i]) || 0);
   };
 
-  // Último alerta do TinyML no STATUS (NODE#<id>/ALERT#<ts>, vindo do campo `events` do POST /v1/telemetry).
-  // CONFERIR os nomes quando a Lambda for publicada; temperaturas em °C (acima de 200, centésimos de °C).
-  const temp = x => { const v = num(x); return v == null ? null : v > 200 ? v / 100 : v; };
+  // Último alerta do TinyML no STATUS: frame EVENT (HeatAlert) levado em sessions[].events do
+  // POST /v1/telemetry, gravado em NODE#<id>/ALERT#<ts> e copiado em last_alert
+  // (cloud/ingest/record.py, decode_heat_alert; branch feat/s3-firmware). Temperaturas já em °C.
   const alert = a => {
     if (!a || typeof a !== 'object') return null;
     const o = {
-      ts: epoch(pick(a, 'ts', 'record_ts', 'time')),
-      t_in: temp(pick(a, 't_in', 'tin', 't_in_c')),
-      pred: temp(pick(a, 'pred', 'prediction', 'forecast', 't_pred', 'pred_t_in', 't_in_pred')),
-      target_ts: epoch(pick(a, 'target_ts', 'target')),
-      threshold: temp(pick(a, 'threshold', 'limit', 'limite', 't_on')),
-      streak: num(pick(a, 'count', 'streak', 'consecutive', 'consecutive_records')),
+      ts: epoch(a.ts),                 // registro que confirmou o alerta
+      target_ts: epoch(a.target_ts),   // hora prevista para passar do limite (ts + horizonte)
+      horizon_min: num(a.horizon_min),
+      t_in: num(a.t_in),               // T_in usada pelo modelo
+      t_pred: num(a.t_pred),           // previsão para target_ts
+      comfort_max: num(a.comfort_max), // limite de conforto que a previsão passou
+      streak: num(a.streak),           // registros seguidos com a previsão acima do limite
+      ml_reason: a.ml_reason == null ? null : String(a.ml_reason),
     };
     return o.ts == null ? null : o;
   };
@@ -115,7 +117,7 @@ const API = (() => {
         failed_sessions: num(s.failed_sessions),
         vbat_load: num(s.vbat_load),
         fw_version: pick(s, 'fw_version', 'fw'),
-        last_alert: alert(pick(s, 'last_alert', 'alert')),
+        last_alert: alert(s.last_alert),
       };
     },
 

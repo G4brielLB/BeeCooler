@@ -8,7 +8,7 @@ Especificação do painel da equipe. As seções de atualização (v9, v8, v7) v
 
 ## Atualização v9: alerta do TinyML e filtros mais simples (prevalece sobre o restante do documento)
 
-Pedido da equipe em 01/12/2026, junto com o firmware `sensor_ml` (branch `feat/tinyml`).
+Pedido da equipe em 01/12/2026, junto com o firmware `sensor_ml` (branches `feat/tinyml` e `feat/s3-firmware`).
 
 | Mudança | Detalhe |
 |---|---|
@@ -20,30 +20,42 @@ Pedido da equipe em 01/12/2026, junto com o firmware `sensor_ml` (branch `feat/t
 
 ### Card de alerta do TinyML
 
-O firmware `sensor_ml` prevê a T interna de daqui a 60 min a cada ciclo de 10 min (entre 07h e 18h) e liga o **bit 14 das flags** (`kPumpRequest`) do registro canônico quando a T interna prevista ou medida chega a 36 °C; desliga quando as duas ficam em 35 °C ou menos, ou às 18h (`docs/tinyml_guia_uso.md`). Quando o alerta liga ou desliga, o nó abre uma sessão LoRa na hora.
+Regra do firmware `sensor_ml` a partir do commit `b68d924` (branch `feat/s3-firmware`, `docs/tinyml_guia_uso.md`), que substitui a antiga "liga em 36 °C, desliga em 35 °C":
 
-Só o bit chega à nuvem: **o valor previsto e o motivo detalhado não são transmitidos** (ficam no `events.log` do microSD). O card mostra só o que dá para obter dos registros.
+- A cada ciclo de 10 min, entre 07h e 18h, o nó prevê a T interna de daqui a 60 min.
+- O **bit 14 das flags** marca cada registro em que a previsão ficou ≥ limite de conforto (**34 °C**, 🟡 experimental) e acima da T interna atual (aquecimento).
+- O **alerta** sai quando isso acontece em **2 registros seguidos**: um por subida, repetido a cada 2 h se a condição continuar. Ele vai num frame `EVENT` (16 B) numa sessão LoRa imediata; a central o leva em `sessions[].events` do `POST /v1/telemetry`, a Lambda grava `NODE#<id>/ALERT#<ts>` e o `GET /v1/nodes/{id}/status` devolve o mais recente em `last_alert` (`ts`, `target_ts`, `horizon_min`, `t_in`, `t_pred`, `comfort_max`, `streak`, `ml_reason`).
+- A "T interna elevada" (T medida acima do limite) **não** vem do nó: o painel calcula.
 
 | Estado | Quando | Conteúdo |
 |---|---|---|
-| **Alerta de calor** (fundo vermelho) | A leitura mais recente tem o bit 14 | **Motivo**, deduzido do registro em que o alerta ligou: T interna medida ≥ 36 °C; ou T interna abaixo disso, ou seja, a **previsão** de +60 min chegou a 36 °C (mostra "Calor previsto para hh:mm" = disparo + 60 min); ou T interna ausente (sensor virtual). Também: ativo desde, tempo em alerta, T interna e externa agora e a ação ("ligar a nebulização por 20 min e anotar início e fim"). |
-| **Sem alerta de calor** (borda verde) | A leitura mais recente não tem o bit 14 | O que o modelo faz (ou "fora da janela de decisão, volta às 07h"), T interna agora, limiar, quantos alertas começaram hoje e o último alerta nos dados carregados (início, fim e duração). |
+| **Alerta de calor** (fundo vermelho) | O `last_alert` é do trecho atual com bit 14 (ou mais novo que as leituras), ou a leitura mais recente fecha 2 registros seguidos com o bit 14 | **Motivo**: com `last_alert`, "às hh:mm o modelo previu X °C para hh:mm, acima do limite de conforto de Y °C, com a T interna em Z °C e subindo"; só com o bit 14 (Lambda antiga), "a previsão de +60 min passou do limite em N registros seguidos; o valor previsto não chegou à nuvem". Itens: alerta às, temperatura prevista e "para" (ou "calor previsto para" = alerta + 60 min), registros seguidos, T interna e externa agora. Ação: "ligar a nebulização por 15 a 20 min e anotar início e fim". |
+| **Temperatura interna elevada** (fundo âmbar) | Sem alerta e T interna medida mais recente ≥ limite | T medida e limite, "acima do limite desde", T interna e externa agora. Se a previsão também estiver acima do limite, acrescenta a frase do estado abaixo. |
+| **Previsão acima do limite** (fundo âmbar) | Sem alerta e só a leitura mais recente tem o bit 14 (falta confirmar) | "A previsão passou de 34 °C às hh:mm; o alerta sai se o próximo registro confirmar." |
+| **Sem alerta de calor** (borda verde) | Nenhum dos anteriores | O que o modelo faz (ou "fora da janela do modelo, volta às 07h"), T interna agora, limite de conforto, alertas hoje e último alerta. Os alertas são contados pelos trechos com bit 14 (mesma regra de 2 seguidos e repetição de 2 h) e pelo `last_alert`. |
 | Neutro | Sem leituras | "Carregando…" ou "Sem leituras para avaliar o alerta". |
 
-- Visual enxuto (revisão de 01/12): sem etiqueta "TinyML", título só "Alerta de calor", sem o item de horizonte da previsão e sem as notas de rodapé (regra de desligamento, última leitura, origem do valor previsto).
-- Se o nó estiver sem contato há mais de `NODE_SILENT_MIN`, o card avisa que o estado pode estar desatualizado (é a única nota que fica no rodapé do card).
-- **`last_alert` (quando a API tiver):** a extensão do `POST /v1/telemetry` (frame EVENT do LoRa → campo `events` → `NODE#<id>/ALERT#<ts>`) expõe o último alerta em `GET /v1/nodes/{id}/status`, com previsão, `target_ts`, limite e registros seguidos. Se ele existir, o card usa esses valores: motivo "às hh:mm o modelo previu X °C para hh:mm, acima do limite de Y °C", itens "Temperatura prevista" e "Para", e o limite vindo do evento. O alerta também conta como ativo se o evento for do registro mais recente, mesmo sem o bit 14. Sem `last_alert`, vale a dedução pelo bit 14 descrita acima.
-- Os parâmetros (36 / 35 °C, 60 min, 07–18h, 20 min) ficam em `js/config.js`, chave `ML`, e precisam acompanhar `analysis/ml/config.py`. O limiar de 36 °C é provisório (🟡).
-- Só o firmware `sensor_ml` liga o bit 14. Com o `sensor_prod`, o card fica sempre em "Sem alerta".
-- A antiga faixa vermelha de alerta (lista de alertas do sistema) deixa de mostrar o TinyML; ela continua com API fora do ar, central sem contato, nó silencioso e modo de energia.
+- Visual enxuto (revisão de 01/12): sem etiqueta "TinyML", título só "Alerta de calor", sem o item de horizonte da previsão e sem notas de rodapé.
+- Se o nó estiver silencioso (regra abaixo), o card avisa que o estado pode estar desatualizado (única nota de rodapé do card).
+- O limite vem do `comfort_max` do `last_alert`; sem ele, de `js/config.js` (`ML.COMFORT_MAX`). Os parâmetros (34 °C, 2 registros, 120 min, 60 min, 07–18h, 15 a 20 min) acompanham as flags `BEE_ALERT_*` do env `sensor_ml` no `platformio.ini`.
+- Com o `sensor_prod`, que não liga o bit 14 nem envia EVENT, o card só sai de "Sem alerta" pela T interna elevada.
+- A lista de alertas do sistema (abaixo dos filtros) não mostra o TinyML; ela continua com API fora do ar, central sem contato, nó silencioso e modo de energia.
+
+### Agenda noturna e nó silencioso
+
+O `sensor_ml` usa a agenda noturna (`BEE_NIGHT_SCHEDULE`): das 18h às 6h, ciclo de 30 min e sessão LoRa só às 18h, 0h e 6h. O aviso de nó silencioso (RF-11) passa a esperar a próxima sessão prevista: de dia, último contato + 60 min; à noite, a próxima entre 18h, 0h e 6h; mais 10 min de folga nos dois casos (`NODE_SILENT_MIN` − 60). A aba Sistema mostra "silencioso se não houver contato até dd/MM hh:mm". `NIGHT: null` volta à regra de hora em hora o dia todo. A linha do gráfico só quebra após 45 min sem dados (`GAP_S`), para não picotar os registros noturnos de 30 em 30 min.
 
 Checklist adicional (v9):
 
 - [x] Não há seletor de origem dos dados.
 - [x] "Horário" tem só Dia todo e Horário personalizado; o personalizado mostra Das/Às e o resumo "das ... às ...".
 - [x] O card do TinyML fica entre a marca e as abas, nas duas abas.
-- [x] `?mock&alerta`: card vermelho com motivo, início, tempo em alerta e horário previsto.
+- [x] `?mock&alerta`: card vermelho com a previsão do `last_alert`, a hora prevista e os registros seguidos.
+- [x] `?mock&alerta=bit`: card vermelho só pelo bit 14 (sem `last_alert`).
+- [x] `?mock&alerta=obs`: card âmbar "Previsão acima do limite".
+- [x] `?mock&calor`: card âmbar "Temperatura interna elevada".
 - [x] `?mock&alerta=fim`: card verde com o último alerta e "Alertas hoje: 1".
+- [x] Nó silencioso à noite só depois da próxima sessão fixa (18h, 0h, 6h) + 10 min.
 - [x] Sem rolagem horizontal em 375 px.
 - [ ] Ver um alerta real no painel publicado, com o `sensor_ml` em campo.
 

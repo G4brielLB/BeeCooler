@@ -25,7 +25,7 @@ const FLAGS=[[0,'SHT30 interno','sem leitura válida'],[1,'SHT30 externo','sem l
  [2,'ADXL345','DEVID inválido ou erro de SPI'],[3,'FIFO do acelerômetro','overrun na janela'],[8,'Janela de vibração','não executada'],
  [7,'Cartão SD','escrita falhou'],[4,'Relógio (DS1302)','sem hora válida']];
 const bit=(fl,b)=>fl!=null&&(fl>>b)&1;
-const ALERT_BIT=14; // kPumpRequest: alerta de calor do TinyML (docs/tinyml_pipeline_v0.md, seção 9.5)
+const ALERT_BIT=14; // sensor_ml: previsão de +60 min acima do limite de conforto neste registro (docs/tinyml_guia_uso.md)
 
 const S={nid:null,gid:null,status:null,gw:null,rows:new Map(),from:null,loading:true,busy:false,err:null,okAt:null,maxSeq:undefined,lc:undefined,none:false};
 let D={cols:COLS,rows:[],days:[],start:null,end:null};
@@ -36,6 +36,11 @@ const CHD={},HID={},CHA={};
 const dS=d=>Date.parse(d+'T00:00:00Z')/1e3-TZ,mm=s=>{const m=(s||'0:0').split(':');return +m[0]*60+ +m[1]};
 const hm=t=>Math.floor((((t+TZ)%86400)+86400)%86400/60);
 const lastDay=()=>D.days.length?D.days[D.days.length-1][0]:TD;
+// Hora a partir da qual o nó conta como silencioso (RF-11): sessão LoRa de hora em hora; com a agenda
+// noturna do sensor_ml (C.NIGHT), das 18h às 6h só nas sessões fixas (18h, 0h, 6h). Folga de NODE_SILENT_MIN−60 min.
+function silentAt(lc){const N=C.NIGHT,h=hm(lc)/60;let t=lc+3600;
+ if(N&&(h>=N.FROM_H||h<N.TO_H)){const d0=dS(dayOf(lc));t=Math.min(...[0,24].flatMap(o=>N.SESSIONS_H.map(x=>d0+(x+o)*3600)).filter(x=>x>lc+60))}
+ return t+(C.NODE_SILENT_MIN-60)*60}
 
 function build(){const rows=[...S.rows.values()].sort((a,b)=>a[0]-b[0]),dm=new Map();
  rows.forEach(r=>{const d=dayOf(r[0]);dm.set(d,(dm.get(d)||0)+1)});
@@ -117,7 +122,7 @@ function pSys(){if(!D.rows.length&&!S.status&&!S.gw)return empty();
  const health=FLAGS.map(([b,n,why])=>{const c=inW.filter(r=>bit(r[FL],b)).length;
   return `<tr><td>${n}</td><td>${lf==null?'—':bit(lf,b)?wa(cap(why)):ok2('Ok')}</td><td>${inW.length?c+' de '+inW.length:'—'}</td></tr>`}).join('');
  return `<h2>Enlace LoRa <small>(nó ${nm})</small></h2><div class="sum">
- ${tile('clock','Último contato',lc==null?'—':ago(lc),lc==null?'Sem contato registrado':fmt(lc,FF)+' · alerta após '+C.NODE_SILENT_MIN+' min')}
+ ${tile('clock','Último contato',lc==null?'—':ago(lc),lc==null?'Sem contato registrado':fmt(lc,FF)+' · silencioso se não houver contato até '+fmt(silentAt(lc),FF))}
  ${tile('sig','Sinal do último ACK',st.rssi==null?'—':st.rssi+' dBm',st.snr==null?(st.rssi==null?'RSSI/SNR não informados (RSSI por pacote desligado no módulo?)':'SNR não informado'):'SNR '+st.snr+' dB')}
  ${tile('que','Pendentes no nó',st.backlog==null?'—':st.backlog,'Registros ainda não confirmados (backlog)')}
  ${tile('chk','Entrega na 1ª tentativa',sum?Math.round(h[0]/sum*100)+' %':'—',sum?sum+' quadros contabilizados':'Histograma de tentativas não informado')}
@@ -141,47 +146,53 @@ function pSys(){if(!D.rows.length&&!S.status&&!S.gw)return empty();
  tile('srv','Em funcionamento',g.uptime_s==null?'—':ago(NOW()-g.uptime_s),`Memória livre: ${g.free_heap==null?'—':Math.round(g.free_heap/1024)+' KB'} · firmware ${g.fw_version==null?'—':esc(g.fw_version)}`)}</div>`}
 
 // Card do alerta de calor do TinyML (firmware sensor_ml), sempre visível acima das abas.
-// Duas fontes: o bit 14 das flags de cada registro e, quando a API tiver, o last_alert do STATUS
-// (frame EVENT do LoRa levado no campo events do POST /v1/telemetry), com previsão, hora prevista
-// e limite. Sem last_alert, o motivo é deduzido do registro em que o alerta ligou.
+// Regra do nó (lib/BeeCoolerML, applyAlertRule): a previsão de +60 min passa do limite de conforto, acima
+// da T_in atual, em C.ML.CONFIRM registros seguidos; o alerta sai uma vez por subida e se repete a cada
+// REALERT_MIN se a condição continuar. Fontes: o last_alert do STATUS (frame EVENT, com previsão, hora
+// prevista e limite) e o bit 14 das flags, que marca cada registro com a previsão acima do limite.
+// "T interna elevada" (T_in medida acima do limite) é calculada aqui, não no nó.
+// Estados: on (alerta), wa (T elevada ou previsão acima do limite ainda sem confirmar), off.
 function mlCard(){const R=D.rows,n=R.length,L=n?R[n-1]:null,M=C.ML,H=M.HORIZON_MIN*60,A=S.status&&S.status.last_alert;
  const it=(l,v)=>`<div><small>${l}</small><span>${v}</span></div>`,Tc=v=>v==null?'—':v.toFixed(1)+' °C',hh=t=>fmt(t,HM);
  if(!L)return['',`<div class="mlh">${ico('alert')}<b>Alerta de calor</b></div><div class="mln">${S.loading?'Carregando leituras…':'Sem leituras para avaliar o alerta.'}</div>`];
- // Episódios de alerta nos dados carregados: [índice em que ligou, índice da última leitura com alerta]
- const ep=[];let s0=-1;R.forEach((r,i)=>{const b=bit(r[FL],ALERT_BIT);if(b&&s0<0)s0=i;if(!b&&s0>=0){ep.push([s0,i-1]);s0=-1}});if(s0>=0)ep.push([s0,n-1]);
- const lc=S.status&&S.status.last_contact!=null?S.status.last_contact:L[0],stale=NOW()-lc>C.NODE_SILENT_MIN*60;
- const old=stale?`<b>Nó sem contato há ${ago(lc)}: o estado pode estar desatualizado.</b>`:'';
- const thr=A&&A.threshold!=null?A.threshold:M.T_ON;
- // Ativo: o registro mais recente tem o bit 14 ou o último evento de alerta é desse registro (ou mais novo).
- if(bit(L[FL],ALERT_BIT)||(A&&A.ts>=L[0])){
-  const e=bit(L[FL],ALERT_BIT)?ep[ep.length-1]:null,R0=e?R[e[0]]:null;
-  const t0=R0?R0[0]:A.streak>1?A.ts-(A.streak-1)*600:A.ts,ti0=R0?R0[1]:A.t_in,ev=A&&A.ts>=t0?A:null;
-  const why=ev&&ev.pred!=null?`Às ${hh(ev.ts)} o modelo previu ${Tc(ev.pred)} para ${ev.target_ts!=null?hh(ev.target_ts):hh(ev.ts+H)}, acima do limite de ${thr} °C. A medida era ${Tc(ev.t_in)}.`
-   :ti0==null?`Sensor interno sem leitura no disparo: o alerta usa a T interna estimada pelo sensor externo (sensor virtual).`
-   :ti0>=thr?`A T interna medida chegou a ${Tc(ti0)} (limite de ${thr} °C).`
-   :`O modelo previu T interna de ${thr} °C ou mais para ${hh(t0+H)}, ${M.HORIZON_MIN} min depois do disparo. A medida no disparo era ${Tc(ti0)}.`;
-  const fc=ev&&ev.pred!=null?it('Temperatura prevista',Tc(ev.pred))+it('Para',ev.target_ts!=null?hh(ev.target_ts):hh(ev.ts+H))
-   :ti0!=null&&ti0<thr?it('Calor previsto para',hh(t0+H)):it('Limite do alerta',thr+' °C');
+ // Trechos seguidos com o bit 14 e os alertas que o nó emitiu em cada um (mesma regra do firmware).
+ const run=[];let s0=-1;R.forEach((r,i)=>{const b=bit(r[FL],ALERT_BIT);if(b&&s0<0)s0=i;if(!b&&s0>=0){run.push([s0,i-1]);s0=-1}});if(s0>=0)run.push([s0,n-1]);
+ const fired=run.flatMap(([a,b])=>{const o=[];for(let i=a+M.CONFIRM-1;i<=b;i++)if(!o.length||R[i][0]-o[o.length-1]>=M.REALERT_MIN*60)o.push(R[i][0]);return o});
+ const cur=bit(L[FL],ALERT_BIT)?run[run.length-1]:null,nc=cur?cur[1]-cur[0]+1:0,t0=cur?R[cur[0]][0]:null;
+ const lc=S.status&&S.status.last_contact!=null?S.status.last_contact:L[0];
+ const old=NOW()>silentAt(lc)?`<div class="mln"><b>Nó sem contato há ${ago(lc)}: o estado pode estar desatualizado.</b></div>`:'';
+ const lim=A&&A.comfort_max!=null?A.comfort_max:M.COMFORT_MAX,mist=M.MIST_MIN.join(' a ');
+ const now2=it('T interna agora',Tc(L[1]))+it('T externa agora',Tc(L[3]));
+ // Alerta: o last_alert é deste trecho (ou mais novo que as leituras) ou o trecho já tem CONFIRM registros.
+ const Ac=A&&(cur?A.ts>=t0:A.ts>L[0])?A:null;
+ if(Ac||nc>=M.CONFIRM){const ta=Ac?Ac.ts:fired[fired.length-1],tg=Ac&&Ac.target_ts!=null?Ac.target_ts:ta+H,k=Math.max(nc,Ac&&Ac.streak||0);
+  const why=Ac&&Ac.t_pred!=null?`Às ${hh(ta)} o modelo previu ${Tc(Ac.t_pred)} para ${hh(tg)}, acima do limite de conforto de ${lim} °C, com a T interna em ${Tc(Ac.t_in)} e subindo.`
+   :`A previsão de +${M.HORIZON_MIN} min passou do limite de conforto de ${lim} °C, com a T interna subindo, em ${k} registros seguidos. O valor previsto não chegou à nuvem.`;
   return['on',`<div class="mlh">${ico('alert')}<b>Alerta de calor</b></div>
   <div class="mlw"><b>Motivo:</b> ${why}</div>
-  <div class="mlg">${it('Ativo desde',fmt(t0,FF))}${it('Tempo em alerta',dur(L[0]-t0))}${fc}${it('T interna agora',Tc(L[1]))}${it('T externa agora',Tc(L[3]))}</div>
-  <div class="mla">Ação: ligar a nebulização por ${M.MIST_MIN} min e anotar o horário de início e de fim.</div>${old?`
-  <div class="mln">${old}</div>`:''}`]}
- const h=hm(NOW())/60,inWin=h>=M.WINDOW_H[0]&&h<M.WINDOW_H[1],e=ep.length?ep[ep.length-1]:null;
- let lastTxt=!e?'Nenhum desde '+fmt(D.start,{day:'2-digit',month:'2-digit'}):fmt(R[e[0]][0],FF)+(e[1]+1<n?' a '+hh(R[e[1]+1][0])+' ('+dur(R[e[1]+1][0]-R[e[0]][0])+')':'');
- if(A&&(!e||A.ts>R[e[1]][0]))lastTxt=fmt(A.ts,FF)+(A.pred!=null?' · previsão '+Tc(A.pred):'');
- const today=ep.filter(([i])=>dayOf(R[i][0])==TD).length||(A&&dayOf(A.ts)==TD?1:0);
+  <div class="mlg">${it('Alerta às',fmt(ta,FF))}${Ac&&Ac.t_pred!=null?it('Temperatura prevista',Tc(Ac.t_pred))+it('Para',hh(tg)):it('Calor previsto para',hh(tg))}${it('Registros seguidos',k)}${now2}</div>
+  <div class="mla">Ação: ligar a nebulização por ${mist} min e anotar o horário de início e de fim.</div>${old}`]}
+ // Atenção: T interna medida acima do limite e/ou previsão acima do limite ainda sem confirmar.
+ const hot=L[1]!=null&&L[1]>=lim,miss=M.CONFIRM-nc;
+ const obs=cur?`A previsão de +${M.HORIZON_MIN} min passou de ${lim} °C às ${hh(t0)}; o alerta sai se ${miss>1?'os próximos '+miss+' registros confirmarem':'o próximo registro confirmar'}.`:'';
+ if(hot||cur){let h0=n-1;if(hot)while(h0>0&&R[h0-1][1]!=null&&R[h0-1][1]>=lim)h0--;
+  return['wa',`<div class="mlh">${ico('alert')}<b>${hot?'Temperatura interna elevada':'Previsão acima do limite'}</b></div>
+  <div class="mlw">${hot?`A T interna medida está em ${Tc(L[1])}, acima do limite de conforto de ${lim} °C. ${obs}`:obs}</div>
+  <div class="mlg">${hot?it('Acima do limite desde',fmt(R[h0][0],FF)):''}${now2}${it('Limite de conforto',lim+' °C')}</div>${old}`]}
+ const h=hm(NOW())/60,inWin=h>=M.WINDOW_H[0]&&h<M.WINDOW_H[1];
+ const lastF=fired.length?fired[fired.length-1]:null;
+ const lastTxt=A&&(lastF==null||A.ts>=lastF)?fmt(A.ts,FF)+(A.t_pred!=null?' · previsão '+Tc(A.t_pred):''):lastF!=null?fmt(lastF,FF):'Nenhum desde '+fmt(D.start,{day:'2-digit',month:'2-digit'});
+ const today=Math.max(fired.filter(t=>dayOf(t)==TD).length,A&&dayOf(A.ts)==TD?1:0);
  return['off',`<div class="mlh">${ico('chk')}<b>Sem alerta de calor</b></div>
- <div class="mlw">${inWin?`A cada ciclo de 10 min o modelo prevê a T interna de daqui a ${M.HORIZON_MIN} min e avisa se ela (ou a medida) chegar a ${thr} °C.`:`Fora da janela de decisão (${M.WINDOW_H[0]}h às ${M.WINDOW_H[1]}h): o modelo volta a prever às ${M.WINDOW_H[0]}h.`}</div>
- <div class="mlg">${it('T interna agora',Tc(L[1]))}${it('Limite do alerta',thr+' °C')}${it('Alertas hoje',today)}${it('Último alerta',lastTxt)}</div>${old?`
- <div class="mln">${old}</div>`:''}`]}
+ <div class="mlw">${inWin?`A cada ciclo de 10 min o modelo prevê a T interna de daqui a ${M.HORIZON_MIN} min e avisa quando ela passa de ${lim} °C subindo, em ${M.CONFIRM} registros seguidos.`:`Fora da janela do modelo (${M.WINDOW_H[0]}h às ${M.WINDOW_H[1]}h): ele volta a prever às ${M.WINDOW_H[0]}h.`}</div>
+ <div class="mlg">${it('T interna agora',Tc(L[1]))}${it('Limite de conforto',lim+' °C')}${it('Alertas hoje',today)}${it('Último alerta',lastTxt)}</div>${old}`]}
 
 // Estados do nó (doc. de nuvem, seção 8.2): primeiro a central, depois o nó.
 function alerts(){const a=[],n=NOW(),st=S.status||{};
  if(S.err)a.push(['er',`Sem conexão com a API (${esc(S.err)}).${S.okAt?' Mostrando dados de '+fmt(S.okAt,FF)+', sem atualização.':''}`]);
  if(S.gw&&S.gw.time!=null&&n-S.gw.time>C.GW_SILENT_MIN*60)a.push(['wa',`Central ${esc(S.gid)} sem contato: último heartbeat há ${ago(S.gw.time)}. Estado do nó desconhecido.`]);
  else if(S.nid!=null){const lc=st.last_contact!=null?st.last_contact:D.end;
-  if(lc!=null&&n-lc>C.NODE_SILENT_MIN*60)a.push(['wa',`Nó ${nodeName(S.nid)} silencioso: último contato há ${ago(lc)}.`]);
+  if(lc!=null&&n>silentAt(lc))a.push(['wa',`Nó ${nodeName(S.nid)} silencioso: último contato há ${ago(lc)}.`]);
   if(st.power_level>=1)a.push(['wa',`Nó ${nodeName(S.nid)} em modo de energia ${POWER[st.power_level]}.`])}
  return a.map(([c,t])=>`<div class="al ${c}">${t}</div>`).join('')}
 
