@@ -271,7 +271,7 @@ Figura `../analysis/ml/out/figs/08_nebulizacoes.png` (com a faixa dos dias sem n
 - **`sensor_ml`**: quando o alerta **liga ou desliga**, o nó abre uma **sessão LoRa imediata**, fora da sessão horária. O registro do ciclo, já com o bit 14, vai junto com o *backlog* pendente.
   - A linha `ml` do `events.log` marca `(LIGOU)` / `(DESLIGOU)`.
   - Sem mudança de alerta, a sessão continua sendo horária.
-- **Painel** (`dashboard/js/app.js`): card "Alerta de calor: nebulizar" acima das abas, enquanto a leitura mais recente tiver o bit 14, com o motivo deduzido do registro do disparo (T_in medida ≥ t_on ou previsão de +60 min), o início, o tempo em alerta e a ação de campo. Sem alerta, o card mostra o último alerta (`dashboard/BeeCooler_Dashboard.md`, seção v9).
+- **Painel** (`dashboard/js/app.js`): card "Alerta de calor" acima das abas, enquanto a leitura mais recente tiver o bit 14, com o motivo deduzido do registro do disparo (T_in medida ≥ t_on ou previsão de +60 min), o início, o tempo em alerta e a ação de campo. Sem alerta, o card mostra o último alerta (`dashboard/BeeCooler_Dashboard.md`, seção v9).
   - 🔴 Não foi testado no navegador e precisa ser republicado no S3.
 - **Teste nativo** (`test_tinyml`, 7/7 no host): agora também confere quando o alerta muda. 🔴 `sensor_ml` ainda não foi compilado para o S3 (ML-9).
 

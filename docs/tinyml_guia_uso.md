@@ -8,7 +8,7 @@ Estado em 30/11/2026, branch `feat/tinyml`.
 ```text
 nó (sensor_ml) a cada 10 min: mede T/RH → TinyML prevê a T_in daqui a 60 min
   → se a previsão (ou a T_in medida) chega a 36 °C: ALERTA LIGOU
-  → sessão LoRa na hora → central → API → painel: card "Alerta de calor: nebulizar"
+  → sessão LoRa na hora → central → API → painel: card "Alerta de calor"
   → a equipe liga a bomba à mão
 ```
 

@@ -22,15 +22,16 @@ Pedido da equipe em 01/12/2026, junto com o firmware `sensor_ml` (branch `feat/t
 
 O firmware `sensor_ml` prevê a T interna de daqui a 60 min a cada ciclo de 10 min (entre 07h e 18h) e liga o **bit 14 das flags** (`kPumpRequest`) do registro canônico quando a T interna prevista ou medida chega a 36 °C; desliga quando as duas ficam em 35 °C ou menos, ou às 18h (`docs/tinyml_guia_uso.md`). Quando o alerta liga ou desliga, o nó abre uma sessão LoRa na hora.
 
-Só o bit chega à nuvem: **o valor previsto e o motivo detalhado não são transmitidos** (ficam no `events.log` do microSD). O card mostra o que dá para obter dos registros e diz isso ao usuário.
+Só o bit chega à nuvem: **o valor previsto e o motivo detalhado não são transmitidos** (ficam no `events.log` do microSD). O card mostra só o que dá para obter dos registros.
 
 | Estado | Quando | Conteúdo |
 |---|---|---|
-| **Alerta de calor: nebulizar** (fundo vermelho) | A leitura mais recente tem o bit 14 | **Motivo**, deduzido do registro em que o alerta ligou: T interna medida ≥ 36 °C; ou T interna abaixo disso, ou seja, a **previsão** de +60 min chegou a 36 °C (mostra "Calor previsto para hh:mm" = disparo + 60 min); ou T interna ausente (sensor virtual). Também: ativo desde, tempo em alerta, horizonte da previsão (60 min), T interna e externa agora, a ação ("ligar a nebulização por 20 min e anotar início e fim") e a regra de desligamento. |
-| **Sem alerta de calor** (borda verde) | A leitura mais recente não tem o bit 14 | O que o modelo faz (ou "fora da janela de decisão, volta às 07h"), T interna agora, limiar, horizonte, quantos alertas começaram hoje e o último alerta nos dados carregados (início, fim e duração). |
+| **Alerta de calor** (fundo vermelho) | A leitura mais recente tem o bit 14 | **Motivo**, deduzido do registro em que o alerta ligou: T interna medida ≥ 36 °C; ou T interna abaixo disso, ou seja, a **previsão** de +60 min chegou a 36 °C (mostra "Calor previsto para hh:mm" = disparo + 60 min); ou T interna ausente (sensor virtual). Também: ativo desde, tempo em alerta, T interna e externa agora e a ação ("ligar a nebulização por 20 min e anotar início e fim"). |
+| **Sem alerta de calor** (borda verde) | A leitura mais recente não tem o bit 14 | O que o modelo faz (ou "fora da janela de decisão, volta às 07h"), T interna agora, limiar, quantos alertas começaram hoje e o último alerta nos dados carregados (início, fim e duração). |
 | Neutro | Sem leituras | "Carregando…" ou "Sem leituras para avaliar o alerta". |
 
-- Se o nó estiver sem contato há mais de `NODE_SILENT_MIN`, o card avisa que o estado pode estar desatualizado.
+- Visual enxuto (revisão de 01/12): sem etiqueta "TinyML", título só "Alerta de calor", sem o item de horizonte da previsão e sem as notas de rodapé (regra de desligamento, última leitura, origem do valor previsto).
+- Se o nó estiver sem contato há mais de `NODE_SILENT_MIN`, o card avisa que o estado pode estar desatualizado (é a única nota que fica no rodapé do card).
 - Os parâmetros (36 / 35 °C, 60 min, 07–18h, 20 min) ficam em `js/config.js`, chave `ML`, e precisam acompanhar `analysis/ml/config.py`. O limiar de 36 °C é provisório (🟡).
 - Só o firmware `sensor_ml` liga o bit 14. Com o `sensor_prod`, o card fica sempre em "Sem alerta".
 - A antiga faixa vermelha de alerta (lista de alertas do sistema) deixa de mostrar o TinyML; ela continua com API fora do ar, central sem contato, nó silencioso e modo de energia.
@@ -40,7 +41,7 @@ Checklist adicional (v9):
 - [x] Não há seletor de origem dos dados.
 - [x] "Horário" tem só Dia todo e Horário personalizado; o personalizado mostra Das/Às e o resumo "das ... às ...".
 - [x] O card do TinyML fica entre a marca e as abas, nas duas abas.
-- [x] `?mock&alerta`: card vermelho com motivo, início, tempo em alerta, horizonte e horário previsto.
+- [x] `?mock&alerta`: card vermelho com motivo, início, tempo em alerta e horário previsto.
 - [x] `?mock&alerta=fim`: card verde com o último alerta e "Alertas hoje: 1".
 - [x] Sem rolagem horizontal em 375 px.
 - [ ] Ver um alerta real no painel publicado, com o `sensor_ml` em campo.
