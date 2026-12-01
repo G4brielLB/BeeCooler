@@ -1,10 +1,153 @@
-# BeeCooler — Dashboard v5 (dados reais: ESP-NOW e LoRa)
+# BeeCooler — Dashboard (especificação, v9)
 
-Especificação para a equipe **implementar o dashboard**. Esta versão substitui as anteriores (`BeeCooler_Dashboard_Spec.md` e `BeeCooler_Completo.md`), que foram escritas para um desenho futuro (LoRa, bateria, RSSI, vibração em faixas) que **ainda não existe no repositório**.
+Especificação do painel da equipe. As seções de atualização (v9, v8, v7) vêm primeiro e **prevalecem** sobre o texto original (seções 1 a 14, escritas para os dados de bancada ESP-NOW e LoRa de set. e out./2026).
 
-- **Protótipo navegável:** https://claude.ai/artifact/7sCjpXhci7iegKxvtNBYAw
-- **Implementação de referência:** `beecooler_painel_v5.html` (HTML único, sem dependências, com os dados reais já embutidos)
+- **Implementação:** `index.html` + `js/` nesta pasta (painel estático que lê a API em nuvem; ver `README.md`).
+- **Protótipo visual:** `beecooler_painel_v7.html` (HTML único com os dados de bancada embutidos, mantido fora do repositório, em `painel/` na pasta da equipe). A implementação segue o visual dele, com as mudanças da v9.
 - **Repositório:** https://github.com/G4brielLB/BeeCooler
+
+## Atualização v9: alerta do TinyML e filtros mais simples (prevalece sobre o restante do documento)
+
+Pedido da equipe em 01/12/2026, junto com o firmware `sensor_ml` (branches `feat/tinyml` e `feat/s3-firmware`).
+
+| Mudança | Detalhe |
+|---|---|
+| **Sem "Origem dos dados"** | Sai o seletor LoRa / ESP-NOW. O painel mostra uma só origem: as leituras da API (LoRa → central → AWS). O modo `?mock` usa o teste LoRa de 05/10/2026 deslocado para agora. |
+| **Horário com duas opções** | A linha "Horário" fica com **Dia todo** e **Horário personalizado**. Saem Madrugada, Manhã, Tarde, Noite e Outro. "Horário personalizado" abre "Das" e "Às"; o filtro vale sobre qualquer período e aceita intervalo que atravessa a meia-noite. "Dia todo" e "Limpar filtros" removem o filtro. |
+| **Card de alerta do TinyML** | Logo abaixo da marca BeeCooler e antes das abas Telemetria / Sistema, sempre visível. Detalhes abaixo. |
+| **Períodos relativos a agora** | Último dia, semana e mês contam a partir do horário atual (dados ao vivo), não do último dado. "Personalizado" mostra as datas e os botões "Dias com dados" (os 14 últimos). |
+| **Sem faixa ideal** | Confirmado o item 1 da v7: nenhuma faixa ideal, etiqueta ou valor de referência nos cards e gráficos. |
+
+### Card de alerta do TinyML
+
+Regra do firmware `sensor_ml` a partir do commit `b68d924` (branch `feat/s3-firmware`, `docs/tinyml_guia_uso.md`), que substitui a antiga "liga em 36 °C, desliga em 35 °C":
+
+- A cada ciclo de 10 min, entre 07h e 18h, o nó prevê a T interna de daqui a 60 min.
+- O **bit 14 das flags** marca cada registro em que a previsão ficou ≥ limite de conforto (**34 °C**, 🟡 experimental) e acima da T interna atual (aquecimento).
+- O **alerta** sai quando isso acontece em **2 registros seguidos**: um por subida, repetido a cada 2 h se a condição continuar. Ele vai num frame `EVENT` (16 B) numa sessão LoRa imediata; a central o leva em `sessions[].events` do `POST /v1/telemetry`, a Lambda grava `NODE#<id>/ALERT#<ts>` e o `GET /v1/nodes/{id}/status` devolve o mais recente em `last_alert` (`ts`, `target_ts`, `horizon_min`, `t_in`, `t_pred`, `comfort_max`, `streak`, `ml_reason`).
+- A "T interna elevada" (T medida acima do limite) **não** vem do nó: o painel calcula.
+
+| Estado | Quando | Conteúdo |
+|---|---|---|
+| **Alerta de calor** (fundo vermelho) | O `last_alert` é do trecho atual com bit 14 (ou mais novo que as leituras), ou a leitura mais recente fecha 2 registros seguidos com o bit 14 | **Motivo**: com `last_alert`, "às hh:mm o modelo previu X °C para hh:mm, acima do limite de conforto de Y °C, com a T interna em Z °C e subindo"; só com o bit 14 (Lambda antiga), "a previsão de +60 min passou do limite em N registros seguidos; o valor previsto não chegou à nuvem". Itens: alerta às, temperatura prevista e "para" (ou "calor previsto para" = alerta + 60 min), registros seguidos, T interna e externa agora. Ação: "ligar a nebulização por 15 a 20 min e anotar início e fim". |
+| **Temperatura interna elevada** (fundo âmbar) | Sem alerta e T interna medida mais recente ≥ limite | T medida e limite, "acima do limite desde", T interna e externa agora. Se a previsão também estiver acima do limite, acrescenta a frase do estado abaixo. |
+| **Previsão acima do limite** (fundo âmbar) | Sem alerta e só a leitura mais recente tem o bit 14 (falta confirmar) | "A previsão passou de 34 °C às hh:mm; o alerta sai se o próximo registro confirmar." |
+| **Sem alerta de calor** (borda verde) | Nenhum dos anteriores | O que o modelo faz (ou "fora da janela do modelo, volta às 07h"), T interna agora, limite de conforto, alertas hoje e último alerta. Os alertas são contados pelos trechos com bit 14 (mesma regra de 2 seguidos e repetição de 2 h) e pelo `last_alert`. |
+| Neutro | Sem leituras | "Carregando…" ou "Sem leituras para avaliar o alerta". |
+
+- Visual enxuto (revisão de 01/12): sem etiqueta "TinyML", título só "Alerta de calor", sem o item de horizonte da previsão e sem notas de rodapé.
+- Se o nó estiver silencioso (regra abaixo), o card avisa que o estado pode estar desatualizado (única nota de rodapé do card).
+- O limite vem do `comfort_max` do `last_alert`; sem ele, de `js/config.js` (`ML.COMFORT_MAX`). Os parâmetros (34 °C, 2 registros, 120 min, 60 min, 07–18h, 15 a 20 min) acompanham as flags `BEE_ALERT_*` do env `sensor_ml` no `platformio.ini`.
+- Com o `sensor_prod`, que não liga o bit 14 nem envia EVENT, o card só sai de "Sem alerta" pela T interna elevada.
+- A lista de alertas do sistema (abaixo dos filtros) não mostra o TinyML; ela continua com API fora do ar, central sem contato, nó silencioso e modo de energia.
+
+### Agenda noturna e nó silencioso
+
+O `sensor_ml` usa a agenda noturna (`BEE_NIGHT_SCHEDULE`): das 18h às 6h, ciclo de 30 min e sessão LoRa só às 18h, 0h e 6h. O aviso de nó silencioso (RF-11) passa a esperar a próxima sessão prevista: de dia, último contato + 60 min; à noite, a próxima entre 18h, 0h e 6h; mais 10 min de folga nos dois casos (`NODE_SILENT_MIN` − 60). A aba Sistema mostra "silencioso se não houver contato até dd/MM hh:mm". `NIGHT: null` volta à regra de hora em hora o dia todo. A linha do gráfico só quebra após 45 min sem dados (`GAP_S`), para não picotar os registros noturnos de 30 em 30 min.
+
+Checklist adicional (v9):
+
+- [x] Não há seletor de origem dos dados.
+- [x] "Horário" tem só Dia todo e Horário personalizado; o personalizado mostra Das/Às e o resumo "das ... às ...".
+- [x] O card do TinyML fica entre a marca e as abas, nas duas abas.
+- [x] `?mock&alerta`: card vermelho com a previsão do `last_alert`, a hora prevista e os registros seguidos.
+- [x] `?mock&alerta=bit`: card vermelho só pelo bit 14 (sem `last_alert`).
+- [x] `?mock&alerta=obs`: card âmbar "Previsão acima do limite".
+- [x] `?mock&calor`: card âmbar "Temperatura interna elevada".
+- [x] `?mock&alerta=fim`: card verde com o último alerta e "Alertas hoje: 1".
+- [x] Nó silencioso à noite só depois da próxima sessão fixa (18h, 0h, 6h) + 10 min.
+- [x] Sem rolagem horizontal em 375 px.
+- [ ] Ver um alerta real no painel publicado, com o `sensor_ml` em campo.
+
+---
+
+## Atualização v8: melhorias de usabilidade (prevalece sobre o restante do documento)
+
+Substitui o que a seção v7 diz sobre a ordem da Telemetria (seções empilhadas) e sobre o filtro de horário (caixa de seleção).
+
+| Mudança | Detalhe |
+|---|---|
+| **Horário em botões** | Em vez de caixa "Filtrar por horário" e atalhos, uma linha de botões: **Dia todo**, **Madrugada** (00:00 a 06:00), **Manhã** (06:00 a 12:00), **Tarde** (12:00 a 18:00), **Noite** (18:00 a 23:59) e **Outro**. "Outro" abre os campos "Das" e "Às" (digitar uma hora marca "Outro" automaticamente). Escolher "Dia todo" remove o filtro. |
+| **Abas dentro da Telemetria** | Abaixo dos cards, quatro abas: **Comparação** (padrão), **Interno**, **Externo** e **Vibração**. Mostra só um grupo de gráficos por vez, o que reduz a rolagem. A Comparação continua sendo a primeira. Trocar de origem de dados volta para "Comparação". |
+| **Média nos cards** | Os cards Interno e Externo mostram o último valor e, abaixo, a **média do período** de cada medida. |
+| **Rótulo da origem** | O seletor LoRa / ESP-NOW ganhou o rótulo "Origem dos dados". |
+| **Filtros** | O painel agora tem: datas (só em Personalizado), linha "Horário" e o resumo "Mostrando de ... até ..." com **Limpar filtros**. |
+
+Checklist adicional:
+
+- [ ] Clicar em "Tarde" filtra de 12:00 a 18:00 e o resumo mostra "das 12:00 às 18:00".
+- [ ] "Outro" mostra Das/Às; "Dia todo" remove o filtro.
+- [ ] As quatro abas da Telemetria alternam os gráficos sem perder período, horário e origem.
+- [ ] Os cards mostram a média do período.
+
+---
+
+## Atualização v7: ajustes pedidos pela equipe (prevalece sobre o restante do documento)
+
+Esta seção **substitui** qualquer trecho abaixo que a contradiga (faixa ideal, gráficos de dois eixos, período personalizado por mês, "Dia específico" e legenda clicável).
+
+### Mudanças
+
+| # | Pedido | O que mudou |
+|---|---|---|
+| 1 | Tirar a faixa ideal | Nenhuma faixa verde, etiqueta "Na faixa ideal"/"Abaixo do ideal" ou rótulo de faixa. As escalas dos gráficos se ajustam só aos dados |
+| 2 | Simplificar a UI | Menos texto explicativo; legenda e estatísticas condensadas; textos de ajuda curtos |
+| 3 | Filtros mais intuitivos | Barra "Período" com 4 botões e um painel de filtros único (seção "Filtros") |
+| 4 | Horário ou período específico no último dia, semana ou mês | Filtro de horário que vale **sobre qualquer período** (ver "Filtros") |
+| 5 | Comparação Interno x Externo vem primeiro | Ordem da Telemetria: Interno x Externo, Interno, Externo, Vibração |
+| 6 | Fontes dos gráficos muito pequenas | Gráfico desenhado na largura real do cartão (a fonte do eixo fica em 14 px, não encolhe no celular); valores de 16 a 30 px |
+| 7 | Valores ao arrastar pela série temporal | Destaque forte (ver "Interação") |
+| 8 | Texto começando com minúscula | Todo texto começa com letra maiúscula, inclusive rótulos de eixo, tabelas e textos gerados |
+| 9 | "No mesmo card" não é título | Título da seção: **Interno x Externo** |
+| 10 | Sem gráfico de dois eixos | Interno e Externo têm **gráficos separados**: Temperatura interna, Umidade interna, Temperatura externa, Umidade externa |
+
+### Ordem da página Telemetria
+
+1. **Interno x Externo:** cards Interno, Externo e Diferença; gráfico "Temperatura" (interna e externa juntas) e gráfico "Umidade" (interna e externa juntas), cada um com um só eixo.
+2. **Interno:** "Temperatura interna" e "Umidade interna", gráficos separados.
+3. **Externo:** "Temperatura externa" e "Umidade externa", gráficos separados.
+4. **Vibração** (ESP-NOW: aceleração média e pico, e intensidade; LoRa: RMS e pico, e as 4 faixas de frequência).
+
+### Filtros
+
+- **Período:** `Último dia`, `Última semana`, `Último mês` (contados a partir do último dado recebido) e `Personalizado` (data inicial e final; "Dias com dados" preenche a data com um toque).
+- **Filtrar por horário:** caixa que ativa os campos "Das" e "Às", com atalhos **Madrugada** (00:00 a 06:00), **Manhã** (06:00 a 12:00), **Tarde** (12:00 a 18:00) e **Noite** (18:00 a 23:59). O filtro vale **sobre o período escolhido**: por exemplo, "Último mês" + "Tarde" mostra só as tardes do último mês; "Último dia" + "Das 19:50 às 20:10" mostra só esse trecho. Intervalo que atravessa a meia-noite (22:00 às 04:00) é aceito.
+- **Resumo e limpeza:** uma linha informa o que está sendo mostrado ("Mostrando de ... até ..., das ... às ...") e o botão **Limpar filtros** volta para "Último dia" sem filtro de horário.
+- Removidos: "Dia específico" (agora é Personalizado com a mesma data nos dois campos), seleção por mês e a opção "Horas do último dia registrado" (o filtro de horário em "Último dia" faz o mesmo).
+- Os filtros valem para as duas páginas e para as duas origens de dados. Trocar de origem volta ao "Último dia" sem filtro de horário.
+
+### Gráficos
+
+- **Um eixo só por gráfico.** Gráficos com duas medidas da mesma grandeza (interna e externa) compartilham o eixo; medidas de grandezas diferentes ficam em gráficos separados.
+- **Cores por local:** interno laranja `#c2410c`, externo azul `#2563eb`. Linha contínua de 3 px.
+- **Valores no próprio gráfico:** gráfico de uma série mostra o último valor e marca o **Máx** e o **Mín** (ponto vazado com o valor); gráfico de duas séries mostra pontos no último valor.
+- **Cartões de valor (Último valor):** acima de cada gráfico há um cartão grande por medida, com o nome, o valor (30 px, na cor da série) e a unidade. Eles mostram o **último valor** do período. Servem também de legenda.
+- **Estatísticas:** tabela "Mín, Média, Máx" abaixo do gráfico, por medida.
+- **Isolar medida (gráficos com duas séries):** tocar no cartão de uma medida deixa só ela no gráfico; tocar de novo volta as duas.
+- **Eixo X:** 5 rótulos no PC e 4 no celular, com inicial maiúscula.
+- **Tamanho:** o gráfico é desenhado na largura real do cartão e redesenhado ao redimensionar a janela.
+
+### Interação (arrastar pela série temporal)
+
+Ao passar o mouse ou tocar/arrastar o dedo sobre o gráfico:
+
+1. Linha vertical tracejada no horário escolhido.
+2. Um ponto **grande** em cada série nesse horário, com o **valor escrito ao lado do ponto** (o maior valor fica acima do ponto e o menor abaixo, para não se sobreporem).
+3. Os cartões de valor acima do gráfico passam a mostrar **"Valor selecionado · dd/mm, hh:mm"** com os números novos, com fundo amarelo claro e borda na cor da série (destaque do que mudou).
+4. No mouse, ao tirar o cursor, o gráfico volta a mostrar o último valor. **No celular o valor selecionado permanece** até um novo toque.
+
+### Checklist adicional (v7)
+
+- [ ] Nenhuma menção a faixa ideal na tela.
+- [ ] Telemetria começa por "Interno x Externo".
+- [ ] Nenhum gráfico com dois eixos; interno e externo têm gráficos separados.
+- [ ] Fonte do eixo de 14 px ou mais em PC e celular.
+- [ ] Arrastar pelo gráfico mostra ponto, valor no gráfico e cartões destacados.
+- [ ] Todo texto visível começa com maiúscula (incluindo os rótulos do eixo X).
+- [ ] "Último mês" + "Tarde" mostra só as tardes; "Último dia" + "Das 19:50 às 20:10" mostra só esse trecho.
+- [ ] Sem rolagem horizontal da página em 390 px.
+
+---
 
 ## 1. Meta
 

@@ -60,7 +60,7 @@ pio device monitor                    # linhas "[ml ...]" a cada ciclo
   - rode `pio test -e native -f test_tinyml`;
   - rode `pio run -e sensor_ml`;
   - teste na bancada com o `sensor_ml_fast`.
-- O painel com a faixa de alerta (`dashboard/js/app.js`) também precisa ser testado e republicado no S3.
+- O card de alerta do painel (`dashboard/js/app.js`) foi testado no navegador só com `?mock&alerta` (branch `feat/painel-tinyml`); falta republicar no S3 e ver um alerta real.
 
 ## 4. Retreinar com dados novos
 
@@ -112,7 +112,7 @@ uv pip install --python .venv/Scripts/python.exe -r requirements.txt
 | `lib/BeeCoolerML/` | TinyML em C (o cabeçalho é gerado; não editar à mão) |
 | `src/sensor_prod/main.cpp` | firmware; a parte do TinyML fica em `#if BEE_TINYML` |
 | `test/test_tinyml/` | teste nativo da lib contra o Python |
-| `dashboard/js/app.js` | faixa de alerta no painel |
+| `dashboard/js/app.js` | card de alerta no painel (`dashboard/BeeCooler_Dashboard.md`, seção v9) |
 | `docs/tinyml_pipeline_v0.md` | documento técnico completo (v0 e v1) |
 
 ## 6. Limites (ler antes de tirar conclusões)

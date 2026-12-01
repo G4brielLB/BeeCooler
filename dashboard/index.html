@@ -27,7 +27,7 @@ input[type=date]{border:1px solid var(--bd);border-radius:8px;padding:8px;font:i
 .days button{border:1px solid var(--bd);background:var(--card);border-radius:8px;padding:6px 10px;font:inherit;cursor:pointer}.days button.on{border-color:var(--ac);background:#fef3c7;font-weight:700}
 .per{font-size:12px;color:var(--mut);margin:8px 0 0}
 .ic{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
-.sum,.grid{display:grid;gap:12px;margin:14px 0}.sum{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}.grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr))}
+.sum,.grid{display:grid;gap:12px;margin:14px 0}.sum{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;min-width:0}
 .card h3{margin:0 0 8px;font-size:15px;display:flex;gap:8px;align-items:center}
 .top-in{border-top:4px solid var(--in)}.top-out{border-top:4px solid var(--out)}.top-n{border-top:4px solid var(--bd)}
@@ -42,9 +42,29 @@ h2{font-size:18px;margin:26px 0 0;padding-left:10px;border-left:4px solid var(--
 .btn{border:0;background:var(--ac);color:#fff;border-radius:8px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer}
 .tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:7px 10px;border-top:1px solid var(--bd);white-space:nowrap}th{color:var(--mut);font-weight:600;border:0}tr.in td{background:#fffbeb}
 .cp{margin:12px 0}.cp .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px}.cp label{font-size:14px;color:var(--mut);display:flex;gap:6px;align-items:center}.cp select,.cp input{border:1px solid var(--bd);border-radius:8px;padding:8px;font:inherit;background:var(--card);color:var(--tx);max-width:100%}
+body{font-size:17px}
+.rd{margin:2px 0 8px}.rt{font-size:14px;color:var(--mut);font-weight:600;margin-bottom:6px}.rvs{display:flex;gap:8px;flex-wrap:wrap}
+.rv{flex:1 1 140px;text-align:left;border:2px solid var(--bd);border-left:6px solid var(--c);background:var(--card);border-radius:10px;padding:8px 12px;font:inherit;color:var(--tx);cursor:pointer}
+.rv small{display:block;font-size:14px;color:var(--mut)}.rv b{font-size:30px;line-height:1.15;color:var(--c)}.rv b i{font-style:normal;font-size:16px;color:var(--mut);font-weight:600}
+.rv.hl{background:#fffbeb;border-color:var(--c)}.rv.off{opacity:.45}
+.stt{font-size:14px;margin-top:8px}.stt th,.stt td{border:0;padding:3px 12px 3px 0;text-align:left}.stt th{font-weight:600}.stt i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.fp{margin:12px 0}.fr{display:flex;gap:10px 14px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.fr:last-child{margin-bottom:0}.fr label{display:flex;gap:6px;align-items:center;font-size:15px}
+.fr input[type=date],.fr input[type=time]{border:1px solid var(--bd);border-radius:8px;padding:8px;font:inherit;background:var(--card);color:var(--tx)}
+.fr button{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}.fr input[type=checkbox]{width:22px;height:22px}
+.cur{stroke:var(--tx);stroke-width:1.5;stroke-dasharray:4 3;opacity:0}.lb{font-size:14px;color:var(--mut);font-weight:600}
+.fr .seg button{border:0;background:none;padding:9px 12px;color:var(--mut)}.fr .seg button.on{background:var(--card);color:var(--tx);box-shadow:0 1px 2px #0002}
+.sbn{margin:14px 0 4px}.sbn button{flex:1}
 .foot{font-size:12px;color:var(--mut);margin-top:18px}
+@media(max-width:600px){header{display:block}.live{margin-top:8px}.live .seg{width:100%}.live .seg button{flex:1;padding:10px 6px;font-size:14px}#last{text-align:left!important}.tabs button{flex:1;justify-content:center}.m b{font-size:28px}h2{font-size:17px}.brand{font-size:19px}}
 .al{border-radius:10px;padding:10px 14px;margin:10px 0 0;font-size:14px;font-weight:600}.al.wa{background:#fef3c7;color:#92400e}.al.er{background:#fee2e2;color:#991b1b}
-@media(max-width:600px){header{display:block}.live{margin-top:8px}.live .seg{width:100%}.live .seg button{flex:1;padding:10px 6px;font-size:14px}#last,#upd{text-align:left!important}.tabs button{flex:1;justify-content:center}.m b{font-size:28px}h2{font-size:17px}.brand{font-size:19px}}
+#cdays button.on{border-color:var(--ac);background:#fef3c7;font-weight:700}
+.ml{margin:6px 0 12px;border-left:6px solid var(--bd)}.ml.on{border-left-color:#dc2626;background:#fef2f2;border-color:#fecaca #fecaca #fecaca #dc2626}.ml.off{border-left-color:var(--ok)}
+.ml.wa{border-left-color:#d97706;background:#fffbeb;border-color:#fde68a #fde68a #fde68a #d97706}.ml.wa .mlh{color:#92400e}
+.mlh{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.mlh .ic{width:28px;height:28px}.mlh b{font-size:20px}.ml.on .mlh{color:#991b1b}.ml.off .mlh .ic{color:var(--ok)}
+.mlw{margin-top:6px;font-size:16px}
+.mlg{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px 16px;margin-top:12px}.mlg small{display:block;color:var(--mut);font-size:13px}.mlg span{font-size:17px;font-weight:700}
+.mla{margin-top:12px;font-weight:700;color:#991b1b}.mln{font-size:13px;color:var(--mut);margin-top:8px}
+@media(max-width:600px){#upd{text-align:left!important}.mlh b{font-size:18px}}
 </style>
 </head>
 <body>
@@ -58,24 +78,23 @@ h2{font-size:18px;margin:26px 0 0;padding-left:10px;border-left:4px solid var(--
 <symbol id="i-chk" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
 <symbol id="i-que" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
 <symbol id="i-cmp" viewBox="0 0 24 24"><path d="M7 4v16M7 4 3 8M7 4l4 4M17 20V4M17 20l-4-4M17 20l4-4"/></symbol>
-<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="i-batt" viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/></symbol></defs></svg>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="i-batt" viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol></defs></svg>
 <main>
 <header>
  <div class="brand"><svg class="logo" viewBox="0 0 40 40" role="img" aria-label="BeeCooler"><ellipse cx="14" cy="12" rx="7" ry="4.5" fill="#dbeafe" stroke="#60a5fa" stroke-width="1.5" transform="rotate(-25 14 12)"/><ellipse cx="25" cy="10" rx="7" ry="4.5" fill="#dbeafe" stroke="#60a5fa" stroke-width="1.5" transform="rotate(22 25 10)"/><ellipse cx="21" cy="25" rx="12" ry="8.5" fill="#f2b705" stroke="#2a2216" stroke-width="2"/><path d="M17 18.5v13M22 17.5v15M27 19v12" stroke="#2a2216" stroke-width="3"/><circle cx="9" cy="24" r="5.5" fill="#2a2216"/><circle cx="7.5" cy="22.5" r="1.3" fill="#fff"/><path d="M6 19 3 14M10 18.5 9.5 13.5" stroke="#2a2216" stroke-width="1.8" stroke-linecap="round"/><path d="M33 25h4.5" stroke="#2a2216" stroke-width="2.2" stroke-linecap="round"/></svg><div>BeeCooler<small>Monitoramento da colmeia</small></div></div>
  <div class="live"><div id="last" style="text-align:right;font-weight:600;color:var(--tx)"></div><div id="upd" style="margin-top:2px;text-align:right"></div></div>
 </header>
+<section class="card ml" id="ml" aria-live="polite"></section>
 <nav>
  <div class="tabs" id="tabs"><button data-p="tel"><svg class="ic"><use href="#i-thermo"/></svg>Telemetria</button><button data-p="sys"><svg class="ic"><use href="#i-srv"/></svg>Sistema</button></div>
- <div class="ctl"><div class="seg" id="rg"><button data-r="d">Último dia</button><button data-r="w">Última semana</button><button data-r="m">Último mês</button><button data-r="x">Dia específico</button><button data-r="c">Personalizado</button></div><input type="date" id="dt" aria-label="Dia específico"></div>
- <div class="days" id="days"></div>
+ <div class="ctl"><span class="lb">Período</span><div class="seg" id="rg"><button data-r="d">Último dia</button><button data-r="w">Última semana</button><button data-r="m">Último mês</button><button data-r="c">Personalizado</button></div></div>
 </nav>
-<div class="card cp" id="cp" style="display:none"><h3>Período personalizado</h3>
-<div class="row"><div class="seg" id="cg"><button data-g="dia">Por dia</button><button data-g="mes">Por mês</button></div>
-<label>De <input type="date" id="cd0"><input type="month" id="cm0"></label><label>Até <input type="date" id="cd1"><input type="month" id="cm1"></label></div>
-<div class="row"><label>Horário <select id="chf"><option value="off">Dia inteiro</option><option value="ult">Horas do último dia registrado</option><option value="todos">Mesmas horas em cada dia do período</option></select></label>
-<span id="chh" class="row" style="margin:0"><label>das <input type="time" id="ch0"></label><label>às <input type="time" id="ch1"></label></span></div></div>
+<div class="card fp" id="fp">
+<div class="fr" id="fc"><b>Datas</b><label>De <input type="date" id="cd0"></label><label>Até <input type="date" id="cd1"></label><span id="cdays"></span></div>
+<div class="fr"><b>Horário</b><div class="seg" id="hs"><button data-q="all">Dia todo</button><button data-q="x">Horário personalizado</button></div>
+<span class="fr" id="hfr" style="margin:0"><label>Das <input type="time" id="ch0"></label><label>Às <input type="time" id="ch1"></label></span></div>
+<div class="fr"><span id="sumf" class="lb"></span><button id="clr">Limpar filtros</button></div></div>
 <div id="alert"></div>
-<p class="per" id="per"></p>
 <div id="panel"></div>
 <p class="foot" id="foot"></p>
 </main>
