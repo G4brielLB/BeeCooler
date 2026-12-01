@@ -58,7 +58,9 @@ void step(State& state, uint32_t ts_utc, bool rtc_valid, int16_t t_in_c, uint16_
 void stepFloat(State& state, uint32_t ts_utc, bool rtc_valid, float t_in, bool in_ok, float rh_in,
                float t_out, float rh_out, bool out_ok, int utc_offset_h, Result& out) {
   bcml_state_t* s = raw(state);
+  const bool was_on = s->pump_on != 0;
   out.pump = false;
+  out.changed = false;
   out.model_ok = false;
   out.t_in_used = in_ok ? t_in : NAN;
   out.t_pred = out.t_in_used;
@@ -68,6 +70,7 @@ void stepFloat(State& state, uint32_t ts_utc, bool rtc_valid, float t_in, bool i
   if (!rtc_valid) {  // sem hora local nao ha janela diurna nem EMA confiavel
     s->pump_on = 0;
     out.reason = kNoClock;
+    out.changed = was_on;
     return;
   }
   // Lacuna longa (ou relogio que voltou): recomeca como um segmento novo.
@@ -98,10 +101,12 @@ void stepFloat(State& state, uint32_t ts_utc, bool rtc_valid, float t_in, bool i
   } else {
     s->pump_on = 0;
     out.reason = kNoSensor;
+    out.changed = was_on;
     return;
   }
 
   out.pump = bcml_decide(s, ts_utc, hour, out.t_in_used, out.t_pred, out.model_ok) != 0;
+  out.changed = out.pump != was_on;
 }
 
 int horizonMinutes() { return BCML_HORIZON_MIN; }

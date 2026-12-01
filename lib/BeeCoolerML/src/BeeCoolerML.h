@@ -30,7 +30,8 @@ enum Reason : uint8_t {
 };
 
 struct Result {
-  bool pump;          // true = pedir nebulizacao
+  bool pump;          // true = alerta: pedir nebulizacao
+  bool changed;       // o alerta mudou neste passo (liga/desliga): enviar ja pelo LoRa
   bool model_ok;      // previsao usada na decisao
   uint8_t reason;     // Reason
   float t_in_used;    // T_in medida ou estimada (C)

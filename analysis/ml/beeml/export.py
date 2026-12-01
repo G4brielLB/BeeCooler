@@ -278,7 +278,7 @@ def export_all(X: pd.DataFrame, cfg, out: Path, res: dict) -> dict:
     cdir = out / "c"
     cdir.mkdir(parents=True, exist_ok=True)
     taus = list(cfg.EMA_TAUS_MIN)
-    D = X[X.age_min >= cfg.WARMUP_MIN]
+    D = X[(X.age_min >= cfg.WARMUP_MIN) & X.train_ok]  # sem efeito de nebulização
     Dfc = D[D.dt_in_fut.notna()]
     kinds = {t: _choose(t, cfg, res) for t in ("FC", "VS")}
     make = lambda k: mlp(cfg.RANDOM_STATE, cfg.MLP_HIDDEN, cfg.MLP_ALPHA) if k == "mlp" else linear()

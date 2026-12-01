@@ -44,13 +44,15 @@ class Persistence:
 
 
 class TrendExtrap:
-    """Baseline: extrapola a tendência dos últimos 30 min (Δ = 3·d_tin_10 médio)."""
+    """Baseline: extrapola a tendência dos últimos 30 min (Δ = passos·d_tin_30)."""
+
+    steps = 3.0
 
     def fit(self, X, y):
         return self
 
     def predict(self, X):
-        return X["d_tin_30"].to_numpy() * 3
+        return X["d_tin_30"].to_numpy() * self.steps
 
 
 def mlp(seed, hidden, alpha):
@@ -80,34 +82,60 @@ def _metrics(err, mask=None):
                 p95=float(np.percentile(np.abs(e), 95)), max=float(np.max(np.abs(e))), bias=float(np.mean(e)))
 
 
-def lodo(X: pd.DataFrame, task: str, cfg) -> tuple[pd.DataFrame, dict]:
+def validate(X: pd.DataFrame, task: str, cfg, horizon: int | None = None, split: str = "lodo"):
+    """Validação fora da amostra.
+
+    split="lodo": deixa um dia de fora por vez; split="holdout": treina antes de
+    cfg.HOLDOUT_FROM e testa depois. Treino e métricas só com `train_ok` (sem efeito de
+    nebulização); as previsões cobrem todas as amostras do período de teste, inclusive
+    as nebulizações, para a análise de efeito.
+    """
     feats = VS_FEATURES if task == "VS" else FC_FEATURES
-    target = "t_in" if task == "VS" else "dt_in_fut"
-    D = X[(X.age_min >= cfg.WARMUP_MIN) & X[target].notna()].copy()
-    days = sorted(D.day.unique())
+    h = horizon or cfg.HORIZON_MIN
+    D = X[X.age_min >= cfg.WARMUP_MIN].copy()
+    if task == "VS":
+        D["_y"], truth, offset = D.t_in, D.t_in, 0.0
+    else:
+        truth = D[f"t_in_fut_{h}"]
+        D["_y"], offset = truth - D.t_in, D.t_in
+    trainable = D.train_ok & D._y.notna()
+    if split == "lodo":
+        folds = [(trainable & (D.day != d), D.day == d) for d in sorted(D.day.unique())]
+    else:
+        cut = pd.Timestamp(cfg.HOLDOUT_FROM)
+        folds = [(trainable & (D.t_local < cut), D.t_local >= cut)]
+    tested = np.zeros(len(D), dtype=bool)
+    for _, te in folds:
+        tested |= te.to_numpy()
     preds = {}
     for name, proto in model_zoo(task, cfg.RANDOM_STATE, cfg.MLP_HIDDEN, cfg.MLP_ALPHA).items():
+        if isinstance(proto, TrendExtrap):
+            proto.steps = h / 10
         p = pd.Series(np.nan, index=D.index)
-        for d in days:
-            tr, te = D[D.day != d], D[D.day == d]
+        for tr, te in folds:
+            if not te.any():
+                continue
             m = clone(proto) if hasattr(proto, "get_params") else proto
-            Xtr = tr[feats + ["hour"]] if name == "media_horaria" else tr[feats]
-            Xte = te[feats + ["hour"]] if name == "media_horaria" else te[feats]
-            m.fit(Xtr, tr[target].to_numpy())
-            p.loc[te.index] = m.predict(Xte)
+            cols = feats + ["hour"] if name == "media_horaria" else feats
+            m.fit(D.loc[tr, cols], D.loc[tr, "_y"].to_numpy())
+            p.loc[te[te].index] = m.predict(D.loc[te, cols])
         preds[name] = p
-    truth = D["t_in"] if task == "VS" else D["t_in_fut"]
-    offset = 0 if task == "VS" else D["t_in"]
-    res = {}
+    ev = (trainable.to_numpy() & tested)
     day_mask = D.hour.between(cfg.LABEL["day_window_h"][0], cfg.LABEL["day_window_h"][1], inclusive="left").to_numpy()
     hot_mask = (truth >= cfg.LABEL["t_on"] - 1).to_numpy()
+    res = {}
     for name, p in preds.items():
         pt = p + offset
         D[f"pred_{name}"] = pt
-        err = (pt - truth).to_numpy()
+        err = np.where(ev, (pt - truth).to_numpy(), np.nan)
         res[name] = dict(geral=_metrics(err), diurno=_metrics(err, day_mask), quente=_metrics(err, hot_mask),
-                         por_dia={d: _metrics(err, (D.day == d).to_numpy()) for d in days})
-    return D, res
+                         por_dia={d: _metrics(err, (D.day == d).to_numpy()) for d in sorted(D.day[ev].unique())})
+    D["t_in_fut"] = truth if task == "FC" else D.t_in_fut
+    return D.drop(columns="_y"), res
+
+
+def lodo(X: pd.DataFrame, task: str, cfg):
+    return validate(X, task, cfg, split="lodo")
 
 
 def decision_eval(D: pd.DataFrame, pred_col: str, lab: dict, mode: str) -> dict:
@@ -120,8 +148,8 @@ def decision_eval(D: pd.DataFrame, pred_col: str, lab: dict, mode: str) -> dict:
     ts, hour, seg = D.ts.to_numpy(), D.hour.to_numpy(), D.seg_id.to_numpy()
     ref = hysteresis(ts, D.t_in.to_numpy(), hour, seg, lab)
     if mode == "FC":
-        drive = np.maximum(D.t_in.to_numpy(), D[pred_col].to_numpy())
-        ideal = hysteresis(ts, np.maximum(D.t_in.to_numpy(), D.t_in_fut.to_numpy()), hour, seg, lab)
+        drive = np.fmax(D.t_in.to_numpy(), D[pred_col].to_numpy())
+        ideal = hysteresis(ts, np.fmax(D.t_in.to_numpy(), D.t_in_fut.to_numpy()), hour, seg, lab)
     else:
         drive = D[pred_col].to_numpy()
         ideal = ref
