@@ -63,9 +63,11 @@ void test_warmup_then_model() {
   feedValid(st, kNoonUtc, 1, 36.0f, 40.0f, r);
   TEST_ASSERT_EQUAL_UINT8(kWarmup, r.reason);
   TEST_ASSERT_TRUE(r.pump);  // 36 C >= t_on decide pela T_in mesmo aquecendo
+  TEST_ASSERT_TRUE(r.changed);  // alerta novo: sessao LoRa imediata
   feedValid(st, kNoonUtc + 600U, 7, 36.0f, 40.0f, r);
   TEST_ASSERT_EQUAL_UINT8(kOk, r.reason);
   TEST_ASSERT_TRUE(r.model_ok);
+  TEST_ASSERT_FALSE(r.changed);  // alerta mantido: sem sessao extra
 }
 
 void test_inside_invalid_uses_virtual() {
@@ -100,6 +102,7 @@ void test_no_sensor_and_no_clock_force_off() {
   stepFloat(st, kNoonUtc + 6000U, true, NAN, false, NAN, NAN, NAN, false, kUtcOffset, r);
   TEST_ASSERT_EQUAL_UINT8(kNoSensor, r.reason);
   TEST_ASSERT_FALSE(r.pump);
+  TEST_ASSERT_TRUE(r.changed);  // alerta caiu
   stepFloat(st, kNoonUtc + 6600U, false, 37.0f, true, 60.0f, 40.0f, 40.0f, true, kUtcOffset, r);
   TEST_ASSERT_EQUAL_UINT8(kNoClock, r.reason);
   TEST_ASSERT_FALSE(r.pump);

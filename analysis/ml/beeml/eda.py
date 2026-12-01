@@ -107,3 +107,63 @@ def fig_pred(D, cols, title, path, truth="t_in"):
     ax.set_ylabel("T_in (°C)"); ax.legend(loc="lower left", ncol=4); _fmt_time(ax)
     ax.set_title(title, loc="left")
     fig.tight_layout(); fig.savefig(path, dpi=130); plt.close(fig)
+
+
+def fig_events(X, preds_h, events, model, path):
+    """Uma coluna por nebulização: T_in medida, previsões feitas no início (+h) e janela."""
+    nebs = [e for e in events if e["kind"] == "nebulizacao"]
+    fig, axs = plt.subplots(1, len(nebs), figsize=(4.2 * len(nebs), 3.6), sharey=True, squeeze=False)
+    for ax, e in zip(axs[0], nebs):
+        a, b = pd.Timestamp(e["start"]), pd.Timestamp(e["end"])
+        w = X[(X.t_local >= a - pd.Timedelta(minutes=90)) & (X.t_local <= a + pd.Timedelta(minutes=120))]
+        ax.axvspan(a, b, color=C_MDL, alpha=0.18, lw=0, label="nebulização")
+        # mesmos horários nos dias sem nebulização (média ± faixa)
+        neb_days = {pd.Timestamp(x["start"]).strftime("%Y-%m-%d") for x in nebs}
+        curves = []
+        for d in sorted(set(X.day) - neb_days):
+            off = pd.Timestamp(d) - a.normalize()
+            g = X[(X.t_local >= w.t_local.min() + off) & (X.t_local <= w.t_local.max() + off)]
+            if len(g) == len(w) and g.seg_id.nunique() == 1:
+                curves.append(g.t_in.to_numpy())
+        if curves:
+            c = np.vstack(curves)
+            ax.fill_between(w.t_local, c.min(0), c.max(0), color=C_MUTED, alpha=0.15, lw=0)
+            ax.plot(w.t_local, c.mean(0), color=C_MUTED, lw=1.2, ls=":", label=f"dias sem nebulização (n={len(curves)})")
+        ax.plot(w.t_local, w.t_in, color=C_IN, lw=1.6, label="T_in medida")
+        for (h, D), mk in zip(sorted(preds_h.items()), ["o", "s", "D"]):
+            p = D[D.t_local == a]
+            if len(p):
+                ax.plot([a, a + pd.Timedelta(minutes=h)], [p.t_in.iloc[0], p[f"pred_{model}"].iloc[0]], ls="--",
+                        color=C_OUT, lw=1)
+                ax.plot(a + pd.Timedelta(minutes=h), p[f"pred_{model}"].iloc[0], mk, ms=8, color=C_OUT,
+                        mec=SURF, mew=1.5, label=f"previsto +{h} min")
+        ax.set_title(a.strftime("%d/%m %H:%M") + "–" + b.strftime("%H:%M"), loc="left")
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
+    axs[0][0].set_ylabel("T_in (°C)")
+    axs[0][0].legend(loc="upper left", fontsize=7)
+    fig.suptitle("Nebulizações manuais: T_in medida × prevista no início (modelo sem nebulização)", x=0.01, ha="left")
+    fig.tight_layout(); fig.savefig(path, dpi=130); plt.close(fig)
+
+
+def fig_counterfactual(sims, path):
+    """T_in medida (com nebulização) × simulada sem nebulização a partir do corte."""
+    fig, axs = plt.subplots(1, len(sims), figsize=(6.2 * len(sims), 4.0), sharey=True, squeeze=False)
+    for ax, (c, s) in zip(axs[0], sims):
+        a, b, cut = pd.Timestamp(c["start"]), pd.Timestamp(c["end"]), pd.Timestamp(c["cut"])
+        t = [cut] + list(s.hora)
+        f = lambda col: [s.t_in_corte.iloc[0]] + list(s[col])
+        ax.axvspan(a, b, color=C_MDL, alpha=0.18, lw=0, label="nebulização")
+        ax.fill_between(t, f("linear_lo"), f("linear_hi"), color=C_OUT, alpha=0.12, lw=0, label="linear: faixa 5–95 %")
+        ax.plot(t, f("sim_linear"), color=C_OUT, lw=1.6, ls="--", label="sem nebulização: linear")
+        ax.plot(t, f("sim_mlp"), color="#6250d6", lw=1.4, ls="-.", label="sem nebulização: MLP")
+        ax.plot(t, f("analogos_media"), color=C_MUTED, lw=1.2, ls=":", label="sem nebulização: dias análogos")
+        m = s.dropna(subset=["medido"])
+        ax.plot([cut] + list(m.hora), [s.t_in_corte.iloc[0]] + list(m.medido), color=C_IN, lw=2.2,
+                label="medida (com nebulização)")
+        ax.axvline(cut, color=C_MUTED, lw=0.8)
+        ax.annotate("corte", (cut, ax.get_ylim()[0]), xytext=(3, 4), textcoords="offset points", fontsize=8, color=C_MUTED)
+        ax.set_title(f"{a:%d/%m}: nebulização {a:%H:%M}–{b:%H:%M}, simulação a partir de {cut:%H:%M}", loc="left")
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
+    axs[0][0].set_ylabel("T_in (°C)")
+    axs[0][0].legend(loc="lower right", fontsize=7)
+    fig.tight_layout(); fig.savefig(path, dpi=130); plt.close(fig)
