@@ -1,0 +1,23 @@
+{
+  "CallerReference": "beecooler-dashboard-2026-12-02",
+  "Comment": "BeeCooler - painel (HTTPS na frente do S3 beecooler-dashboard)",
+  "Enabled": true,
+  "DefaultRootObject": "index.html",
+  "PriceClass": "PriceClass_All",
+  "HttpVersion": "http2and3",
+  "IsIPV6Enabled": true,
+  "Origins": {"Quantity": 1, "Items": [{
+    "Id": "s3-beecooler-dashboard",
+    "DomainName": "beecooler-dashboard.s3.us-east-2.amazonaws.com",
+    "OriginAccessControlId": "E8MFQJQKBJ9CT",
+    "S3OriginConfig": {"OriginAccessIdentity": ""}
+  }]},
+  "DefaultCacheBehavior": {
+    "TargetOriginId": "s3-beecooler-dashboard",
+    "ViewerProtocolPolicy": "redirect-to-https",
+    "AllowedMethods": {"Quantity": 2, "Items": ["GET","HEAD"], "CachedMethods": {"Quantity": 2, "Items": ["GET","HEAD"]}},
+    "Compress": true,
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
+  },
+  "ViewerCertificate": {"CloudFrontDefaultCertificate": true, "MinimumProtocolVersion": "TLSv1"}
+}

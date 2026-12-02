@@ -53,8 +53,9 @@ A agenda noturna do `sensor_ml` (sessões LoRa só às 18h, 0h e 6h) está em `N
 
 O painel publicado é um site estático num bucket S3 (`docs/nuvem_estado_2026-10-23.md`, na pasta da equipe). Para atualizar:
 
-Bucket `beecooler-dashboard` (`us-east-2`), painel em `https://beecooler-dashboard.s3.us-east-2.amazonaws.com/index.html`.
-Vão `index.html` e a pasta `js/`; os `.md` não vão. `no-cache` faz o navegador conferir a versão a cada abertura, para ninguém ficar com um `app.js` antigo.
+Bucket `beecooler-dashboard` (`us-east-2`), painel em **`https://beecooler-dashboard.s3.us-east-2.amazonaws.com/index.html`**.
+Não use o endereço `http://beecooler-dashboard.s3-website...`: ele só existe em HTTP e o navegador falha ao tentar HTTPS. O HTTPS definitivo é pelo CloudFront, ainda pendente de verificação da conta AWS: estado, passo a passo e cuidados (invalidação de cache, CORS, custo) em [`HOSPEDAGEM.md`](HOSPEDAGEM.md); configurações em `aws/`.
+Vão `index.html` e a pasta `js/`; os `.md` e a pasta `aws/` não vão. `no-cache` faz o navegador conferir a versão a cada abertura, para ninguém ficar com um `app.js` antigo.
 
 ```powershell
 cd BeeCooler/dashboard
@@ -63,6 +64,12 @@ aws s3 sync js s3://beecooler-dashboard/js --content-type "application/javascrip
 ```
 
 Pelo console: S3 → `beecooler-dashboard` → Upload, com os mesmos arquivos. Depois, abra o painel com Ctrl+F5 e confira `?mock&alerta` e os dados reais.
+
+Quando o CloudFront estiver no ar, acrescente a invalidação do cache depois do upload (`HOSPEDAGEM.md`, seção 5):
+
+```powershell
+aws cloudfront create-invalidation --distribution-id <DISTRIBUICAO> --paths "/*"
+```
 
 ## O que a API precisa ter
 

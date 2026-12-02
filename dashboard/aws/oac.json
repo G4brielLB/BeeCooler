@@ -1,0 +1,1 @@
+{"Name":"beecooler-dashboard-oac","Description":"CloudFront -> S3 beecooler-dashboard (painel)","SigningProtocol":"sigv4","SigningBehavior":"always","OriginAccessControlOriginType":"s3"}
