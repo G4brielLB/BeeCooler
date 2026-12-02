@@ -1174,7 +1174,7 @@ void printHelp() {
   Serial.println(
       "Comandos:\n"
       "  show                         estado e configuracao (sem o token)\n"
-      "  set wifi <ssid> <senha>      (SSID sem espacos)\n"
+      "  set wifi <ssid> <senha>      use aspas se o SSID tiver espacos\n"
       "  set url <https://.../v1>     base da API\n"
       "  set gw <id>                  ex.: GW01\n"
       "  set token <token>            Bearer desta central\n"
@@ -1261,13 +1261,33 @@ void handleLine(String line) {
     ESP.restart();
   } else if (line.startsWith("set wifi ")) {
     const String rest = line.substring(9);
-    const int space = rest.indexOf(' ');
-    if (space < 0) {
-      Serial.println("uso: set wifi <ssid> <senha>");
+    String ssid;
+    String pass;
+    bool parsed = false;
+    if (rest.startsWith("\"")) {
+      // SSID com espacos vai entre aspas: set wifi "MINHA REDE" senha.
+      // A senha e o resto da linha depois do espaco que segue a aspa.
+      const int close = rest.indexOf('"', 1);
+      if (close > 1 && rest.length() > static_cast<unsigned>(close + 1) &&
+          rest.charAt(close + 1) == ' ') {
+        ssid = rest.substring(1, close);
+        pass = rest.substring(close + 2);
+        parsed = true;
+      }
     } else {
-      saveCloudValue("ssid", rest.substring(0, space));
-      saveCloudValue("pass", rest.substring(space + 1));
-      Serial.println("wifi gravado na NVS");
+      const int space = rest.indexOf(' ');
+      if (space > 0) {
+        ssid = rest.substring(0, space);
+        pass = rest.substring(space + 1);
+        parsed = true;
+      }
+    }
+    if (!parsed) {
+      Serial.println("uso: set wifi <ssid> <senha>  ou  set wifi \"<ssid com espacos>\" <senha>");
+    } else {
+      saveCloudValue("ssid", ssid);
+      saveCloudValue("pass", pass);
+      Serial.printf("wifi gravado na NVS (ssid=%s)\n", ssid.c_str());
       uplink::gReloadConfig = true;
     }
   } else if (line.startsWith("set url ")) {
