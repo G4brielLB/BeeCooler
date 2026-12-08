@@ -2,6 +2,17 @@
 
 namespace {
 constexpr uint32_t kModeSettleMs = 2U;  // M0/M1 are sampled by the module
+// Upper bound for one flushInput(): far above the 256-byte default RX buffer.
+constexpr uint16_t kMaxFlushBytes = 1024U;
+
+// HardwareSerial (core 2.0.x) does not expose its IDF port number.
+uart_port_t portOf(HardwareSerial& uart) {
+  if (&uart == &Serial1) return UART_NUM_1;
+#if SOC_UART_NUM > 2
+  if (&uart == &Serial2) return UART_NUM_2;
+#endif
+  return UART_NUM_0;
+}
 }
 
 bool BeeCoolerLora::begin(HardwareSerial& uart, const Pins& pins,
@@ -11,6 +22,7 @@ bool BeeCoolerLora::begin(HardwareSerial& uart, const Pins& pins,
     return false;
   }
   uart_ = &uart;
+  uart_num_ = portOf(uart);
   pins_ = pins;
   drive_mode_pins_ = drive_mode_pins;
   pinMode(pins_.m0, drive_mode_pins_ ? OUTPUT : INPUT);
@@ -53,7 +65,17 @@ bool BeeCoolerLora::setMode(Mode mode, uint32_t timeout_ms) {
 }
 
 void BeeCoolerLora::flushInput() {
-  while (uart_ != nullptr && uart_->available() > 0) uart_->read();
+  if (uart_ == nullptr) return;
+  for (uint16_t i = 0; i < kMaxFlushBytes && uart_->available() > 0; ++i) {
+    if (uart_->read() < 0) {  // available() > 0 but nothing to read
+      resetRx();
+      return;
+    }
+  }
+}
+
+void BeeCoolerLora::resetRx() {
+  if (uart_ != nullptr) uart_flush_input(uart_num_);
 }
 
 bool BeeCoolerLora::send(const uint8_t* data, size_t length,
@@ -70,7 +92,11 @@ bool BeeCoolerLora::send(const uint8_t* data, size_t length,
     delay(1);
   }
   uart_->write(data, length);
-  uart_->flush();  // bytes have left the ESP UART
+  // Bytes have left the ESP UART. Not HardwareSerial::flush(): in core 2.0.x it
+  // busy-waits for TX idle with no timeout and would starve the task watchdog.
+  const uint32_t elapsed = millis() - start;
+  const uint32_t remaining = elapsed < timeout_ms ? timeout_ms - elapsed : 1U;
+  if (uart_wait_tx_done(uart_num_, pdMS_TO_TICKS(remaining)) != ESP_OK) return false;
 
   // AUX rises when the module starts the radio TX and falls at its end.
   // Allow a short window for the rise; if it never rises the module took the

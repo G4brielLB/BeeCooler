@@ -138,7 +138,7 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 namespace prod {
 
 // 1.1: producao; 1.2: sensor_ml com alerta por previsao (HELLO/STATUS)
-constexpr uint16_t kFirmwareVersion = BEE_TINYML ? 0x0120 : 0x0110;
+constexpr uint16_t kFirmwareVersion = BEE_TINYML ? 0x0121 : 0x0111;  // +correcao do travamento LoRa/WDT
 constexpr uint8_t kNodeId = BEE_NODE_ID;
 
 // Radio [R 8.2 passo 2; Tabela 11]
@@ -250,10 +250,35 @@ struct BootGuard {
   uint32_t magic;
   uint8_t abnormal_resets;  // seguidos, sem um ciclo completo no meio
   uint8_t last_reason;
-  uint16_t reserved;
+  uint16_t stage;  // etapa em curso (Stage << 8 | RadioStep); lida apos um reset anormal
 };
 constexpr uint32_t kBootGuardMagic = 0xB007AB1EU;
 RTC_NOINIT_ATTR BootGuard gBoot;
+
+// Rastro do ciclo: se o watchdog reiniciar o no, o proximo boot imprime onde
+// ele estava. Fica na RTC (sobrevive ao reset), custa uma escrita por etapa.
+enum Stage : uint8_t {
+  kStageNone = 0, kStageConsole, kStageHello, kStageSession, kStageStatus,
+  kStageAlert, kStageData, kStageSleep
+};
+enum RadioStep : uint8_t { kStepNone = 0, kStepFlush, kStepSend, kStepRx, kStepBackoff };
+inline void markStage(Stage s) { gBoot.stage = static_cast<uint16_t>(s) << 8; }
+inline void markStep(RadioStep r) {
+  gBoot.stage = static_cast<uint16_t>((gBoot.stage & 0xFF00U) | r);
+}
+const char* stageName(uint8_t s) {
+  static const char* const kNames[] = {"-", "console", "hello", "sessao", "status",
+                                       "alerta", "data", "sleep"};
+  return s < sizeof(kNames) / sizeof(kNames[0]) ? kNames[s] : "?";
+}
+const char* stepName(uint8_t r) {
+  static const char* const kNames[] = {"-", "flush", "tx", "rx", "backoff"};
+  return r < sizeof(kNames) / sizeof(kNames[0]) ? kNames[r] : "?";
+}
+// Vezes em que a UART do LoRa disse available() > 0 e read() devolveu -1.
+uint16_t gRxStuck = 0;
+// Bytes lidos por volta antes de conferir o prazo do ACK de novo.
+constexpr uint16_t kRxBytesPerPoll = 64U;
 
 Preferences gPrefs;  // namespace "bee" (o mesmo do BatteryMonitor)
 FlashRing gRing;
@@ -709,14 +734,27 @@ bool exchange(size_t size, uint16_t frame_seq, Ack& ack, SessionResult* stats,
   for (uint8_t attempt = 1; attempt <= max_attempts; ++attempt) {
     feed();
     if (setAttempt(gFrame, size, attempt) != Result::kOk) return false;
+    markStep(kStepFlush);
     gLora.flushInput();
     gParser.reset();
     uint32_t tx_end_us = 0;
     const bool vbat = prod::kVbatCircuit && sample_vbat && attempt == 1;
+    markStep(kStepSend);
     if (gLora.send(gFrame, size, tx_end_us, 2000, vbat ? sampleVbatUnderLoad : nullptr, nullptr)) {
+      markStep(kStepRx);
       while ((micros() - tx_end_us) < timeout_ms * 1000UL) {
-        while (gLora.available() > 0) {
-          bool got = gParser.feed(static_cast<uint8_t>(gLora.read()));
+        // Lote limitado: o prazo do ACK e conferido a cada kRxBytesPerPoll bytes,
+        // e read() < 0 com available() > 0 (UART inconsistente) nao prende o laco.
+        uint16_t budget = kRxBytesPerPoll;
+        while (budget > 0 && gLora.available() > 0) {
+          --budget;
+          const int value = gLora.read();
+          if (value < 0) {
+            if (gRxStuck < 0xFFFF) ++gRxStuck;
+            gLora.resetRx();
+            break;
+          }
+          bool got = gParser.feed(static_cast<uint8_t>(value));
           while (got) {
             Frame d;
             if (decodeFrame(gParser.frame(), gParser.frameSize(), d) == Result::kOk &&
@@ -737,6 +775,7 @@ bool exchange(size_t size, uint16_t frame_seq, Ack& ack, SessionResult* stats,
       }
     }
     if (stats != nullptr && attempt > 1) ++stats->retransmissions;
+    markStep(kStepBackoff);
     if (attempt < max_attempts) delay(random(kBackoffMinMs, kBackoffMaxMs + 1));
   }
   return false;
@@ -745,6 +784,7 @@ bool exchange(size_t size, uint16_t frame_seq, Ack& ack, SessionResult* stats,
 bool sendHello(uint8_t reset_reason, bool rtc_valid) {
   gClockAdjusted = false;
   if (!gLora.setMode(BeeCoolerLora::Mode::kNormal)) return false;
+  markStage(kStageHello);
   const Hello h = {prod::kFirmwareVersion, reset_reason, static_cast<uint8_t>(rtc_valid ? 1 : 0),
                    gState.last_seq, gState.boot_count};
   size_t size = 0;
@@ -769,6 +809,7 @@ bool sendHello(uint8_t reset_reason, bool rtc_valid) {
 // pode travar o backlog).
 bool sendPendingAlert(SessionResult& result, uint32_t timeout_ms) {
   if (!gAlert.valid) return false;
+  markStage(kStageAlert);
   size_t size = 0;
   const uint16_t frame_seq = gState.frame_seq;
   encodeHeatAlert(makeHeader(FrameType::kEvent, gAlert.seq, 0), gAlert.alert, gFrame,
@@ -793,12 +834,14 @@ SessionResult runSession(const RecordV1& latest, bool status_only, uint8_t reset
   const uint32_t timeout_ms = gState.ack_timeout_ms;
   const uint8_t per_frame = recordsPerFrame();
 
+  markStage(kStageSession);
   if (!gLora.setMode(BeeCoolerLora::Mode::kNormal)) {
     if (gState.failed_sessions < 255) ++gState.failed_sessions;
     return result;
   }
 
   {
+    markStage(kStageStatus);
     Status s = {};
     s.record = latest;
     s.backlog = static_cast<uint16_t>(
@@ -839,6 +882,7 @@ SessionResult runSession(const RecordV1& latest, bool status_only, uint8_t reset
   if (!status_only) {
     uint32_t next = max(result.acked_up_to + 1, gRing.oldestSeq(gState.last_seq));
     while (next <= gState.last_seq && result.frames_sent < kMaxDataFramesPerSession) {
+      markStage(kStageData);
       const uint8_t n = static_cast<uint8_t>(min<uint32_t>(per_frame, gState.last_seq - next + 1));
       for (uint8_t i = 0; i < n; ++i) {
         // Slot ilegivel vai como registro vazio para nao travar a sequencia.
@@ -985,6 +1029,7 @@ void runConsole(uint32_t window_ms) {
     delay(10);
   }
   while (Serial.available() > 0) Serial.read();
+  markStage(kStageConsole);
   Serial.println("\n[BeeCooler] console de manutencao (producao); sai sozinho apos 5 min parado");
   consoleHelp();
 
@@ -1168,6 +1213,7 @@ void lightSleepMs(uint64_t ms) {
     seconds = params.cycle_period_s > elapsed + 1 ? params.cycle_period_s - elapsed : 1;
   }
   gBoot.abnormal_resets = 0;  // ciclo completo: zera o rele de reinicio
+  markStage(kStageSleep);
   deepSleepFor(seconds);
 }
 
@@ -1262,7 +1308,13 @@ void runCycle() {
     gBoot = {kBootGuardMagic, 0, 0, 0};  // energia nova: comeca do zero
   }
   if (abnormalReset(reason) && gBoot.abnormal_resets < 255) ++gBoot.abnormal_resets;
+  if (abnormalReset(reason)) {
+    Serial.printf("[boot] reset anormal (reason=%u, %u seguidos): ultima etapa=%s/%s (0x%04X)\n",
+                  reset_reason, gBoot.abnormal_resets, stageName(gBoot.stage >> 8),
+                  stepName(gBoot.stage & 0xFFU), gBoot.stage);
+  }
   gBoot.last_reason = reset_reason;
+  markStage(kStageNone);
   const bool after_brownout = reason == ESP_RST_BROWNOUT;
 
   // Solta o hold que manteve o LoRa em sleep durante o deep sleep.
@@ -1322,6 +1374,7 @@ void runCycle() {
   if (!warm && !after_brownout) {
     const bool acked = sendHello(reset_reason, rtc_valid);
     Serial.printf("[hello] %s\n", acked ? "ACK" : "sem ACK");
+    if (gRxStuck > 0) Serial.printf("[LoRa] UART RX inconsistente %u vez(es): buffer zerado\n", gRxStuck);
     if (gClockAdjusted) gState.pending_flags |= kClockAdjusted;
     rtc_valid = readClock(now);
     saveDsState();
@@ -1569,6 +1622,11 @@ void runCycle() {
              gState.failed_sessions, gState.ack_timeout_ms);
     Serial.printf("[%s]\n", line);
     if (sink->available()) sink->logEvent(line);
+    if (gRxStuck > 0) {
+      snprintf(line, sizeof(line), "LoRa UART RX inconsistente %u vez(es): buffer zerado", gRxStuck);
+      Serial.printf("[%s]\n", line);
+      if (sink->available()) sink->logEvent(line);
+    }
     if (r.clock_adjusted) rtc_valid = readClock(now) || rtc_valid;
   }
 

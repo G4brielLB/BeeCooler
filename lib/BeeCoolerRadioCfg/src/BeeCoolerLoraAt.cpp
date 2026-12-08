@@ -28,8 +28,11 @@ void logf(Print* log, const char* format, ...) {
   log->print(line);
 }
 
+// Bounded: available() > 0 with read() == -1 must not spin forever.
 void flushInput(HardwareSerial& uart) {
-  while (uart.available() > 0) uart.read();
+  for (uint16_t i = 0; i < 1024U && uart.available() > 0; ++i) {
+    if (uart.read() < 0) break;
+  }
 }
 
 bool waitAuxIdle(const Port& port, uint32_t timeout_ms) {

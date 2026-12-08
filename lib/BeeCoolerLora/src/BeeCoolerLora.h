@@ -6,6 +6,7 @@
 // idle, so the end of a TX is the falling edge of AUX (6.6).
 
 #include <Arduino.h>
+#include <driver/uart.h>
 
 class BeeCoolerLora {
  public:
@@ -40,12 +41,17 @@ class BeeCoolerLora {
 
   int available() { return uart_ != nullptr ? uart_->available() : 0; }
   int read() { return uart_ != nullptr ? uart_->read() : -1; }
+  // Bounded: never spins forever, even if available() and read() disagree.
   void flushInput();
+  // Clears the driver RX ring buffer and FIFO directly (IDF), without read().
+  // Recovery for available() > 0 while read() returns -1.
+  void resetRx();
 
   bool auxBusy() const;
 
  private:
   HardwareSerial* uart_ = nullptr;
+  uart_port_t uart_num_ = UART_NUM_1;
   Pins pins_ = {-1, -1, -1, -1, -1};
   Mode mode_ = Mode::kSleep;
   bool drive_mode_pins_ = true;
